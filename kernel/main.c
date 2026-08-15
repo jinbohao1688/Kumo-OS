@@ -25,6 +25,7 @@
 #include "../build/test_probe_b.h"
 #include "../fs/elf.h"
 #include "../drivers/mouse.h"
+#include "../drivers/keyboard.h"
 #include "../gfx/primitives.h"
 #include "../gfx/font.h"
 #include "../wm/window.h"
@@ -542,6 +543,9 @@ void kmain(unsigned int magic, void *multiboot_info) {
          * cursor at (0,0) from uninitialised .bss coordinates. */
         serial_write_string("\n=== Phase 11b: Mouse ===\n");
         mouse_init();
+
+        /* Phase 19: Keyboard driver — wire IRQ1 + unmask. */
+        keyboard_init();
 
         /* Phase 15: register click callback → calc + wm */
         g_mouse_click_callback = on_mouse_click;

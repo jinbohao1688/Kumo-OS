@@ -281,6 +281,20 @@ void task_yield(void)
     task_t *old = g_current;
     task_t *new = g_current->next;
 
+    /* TEMP DIAG (Phase 19 hang pinpoint): heartbeat every 4096 yields.
+     * [H c=X n=Y] = yield entry; if the system hangs, the last [H] marks
+     * the yield count and current/next task.  Remove after diagnosis. */
+    static uint32_t diag_yield_count;
+    if ((diag_yield_count++ & 0xFFF) == 0) {
+        serial_write_string("[H ");
+        serial_write_hex(diag_yield_count - 1);
+        serial_write_string(" c=");
+        serial_write_hex(old->id);
+        serial_write_string(" n=");
+        serial_write_hex(new->id);
+        serial_write_string("]\n");
+    }
+
     if (old == new) return;     /* only one task in system */
 
     old->state = TASK_READY;

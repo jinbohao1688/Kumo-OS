@@ -4,6 +4,7 @@
 #include "pic.h"
 #include "../../drivers/serial.h"
 #include "../../drivers/mouse.h"
+#include "../../drivers/keyboard.h"
 #include "../../sched/task.h"
 
 /* I/O port helpers */
@@ -47,6 +48,10 @@ void irq_handler(registers_t *r)
         }
     }
 
+    if (r->int_no == 33) {
+        keyboard_handle_interrupt();
+    }
+
     if (r->int_no == 44) {
         mouse_handle_interrupt();
     }
@@ -74,9 +79,9 @@ void irq_init(void)
     outb(0x20, 0x20);   /* non-specific EOI to master — clears highest ISR */
     outb(0xA0, 0x20);   /* non-specific EOI to slave */
 
-    /* Mask IRQ1 (keyboard) since we have no driver for it, so it can
-       never fire and set ISR again.  Do NOT mask IRQ2 (slave cascade)
-       or IRQ0 (timer). */
+    /* Mask IRQ1 (keyboard) here so it can never fire and set ISR before
+       the keyboard driver is up (keyboard_init unmasks it later).  Do NOT
+       mask IRQ2 (slave cascade) or IRQ0 (timer). */
     uint8_t m1 = inb(0x21);
     m1 |= (1 << 1);     /* mask IRQ1 */
     outb(0x21, m1);

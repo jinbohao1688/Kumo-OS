@@ -27,3 +27,10 @@ void tss_set_esp0(uint32_t esp)
 {
     g_tss.esp0 = esp;
 }
+
+/* TEMP DIAG: read current esp0 for hang pinpointing.  Remove after Phase 19
+ * hang diagnosis. */
+uint32_t tss_get_esp0(void)
+{
+    return g_tss.esp0;
+}

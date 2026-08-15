@@ -17,6 +17,12 @@ irq0_entry:
     push 32         ; vector 32 = IRQ0 (timer)
     jmp irq_common_stub
 
+global irq1_entry
+irq1_entry:
+    push 0          ; dummy error code
+    push 33         ; vector 33 = IRQ1 (keyboard)
+    jmp irq_common_stub
+
 global irq12_entry
 irq12_entry:
     push 0          ; dummy error code

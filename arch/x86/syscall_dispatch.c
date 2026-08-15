@@ -1,5 +1,6 @@
 #include "syscall.h"
 #include "../../drivers/serial.h"
+#include "../../drivers/keyboard.h"
 #include "../../sched/task.h"
 #include "../../fs/vfs.h"
 #include "../../mm/kheap.h"
@@ -66,10 +67,10 @@ uint32_t syscall_dispatch(uint32_t num, uint32_t a1, uint32_t a2,
         return (uint32_t)vfs_close((int)a1);
 
     case SYSCALL_READCHAR:
-        /* Non-blocking serial read.  Shell polls this + yields if no data.
+        /* Non-blocking keyboard read.  Shell polls this + yields if no data.
          * READCHAR is currently only used by the shell task — if multiple
-         * tasks call it, they will race for serial input bytes. */
-        return (uint32_t)serial_poll_char();
+         * tasks call it, they will race for keyboard input bytes. */
+        return (uint32_t)keyboard_poll_char();
 
     case SYSCALL_READDIR: {
         char kpath[256];

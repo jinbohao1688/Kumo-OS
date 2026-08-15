@@ -39,5 +39,6 @@ typedef struct {
 
 void tss_init(void);
 void tss_set_esp0(uint32_t esp);
+uint32_t tss_get_esp0(void);   /* TEMP DIAG — remove after Phase 19 hang diagnosis */
 
 #endif
