@@ -21,8 +21,10 @@
 #include "../build/hello_elf.h"
 #include "../build/regtest_a.h"
 #include "../build/regtest_b.h"
+#ifdef KUMO_DEV_BUILD
 #include "../build/test_probe_a.h"
 #include "../build/test_probe_b.h"
+#endif
 #include "../fs/elf.h"
 #include "../drivers/mouse.h"
 #include "../drivers/keyboard.h"
