@@ -21,7 +21,7 @@ ISO_OUT     := $(BUILD_DIR)/kumo.iso
 
 # Sources
 ASM_SRCS    := boot/multiboot_header.asm arch/x86/boot.asm arch/x86/isr_stub.asm arch/x86/isr.asm arch/x86/irq.asm sched/switch.asm arch/x86/syscall.asm arch/x86/ring3.asm
-C_SRCS      := kernel/main.c drivers/serial.c drivers/mouse.c drivers/keyboard.c arch/x86/gdt.c arch/x86/idt.c arch/x86/exception.c arch/x86/pic.c arch/x86/irq_handler.c mm/multiboot.c mm/pmm.c arch/x86/paging.c mm/kheap.c sched/task.c arch/x86/tss.c arch/x86/syscall_dispatch.c fs/vfs.c fs/ramfs.c fs/elf.c gfx/primitives.c gfx/font.c wm/window.c wm/wm.c wm/button.c app/calc.c
+C_SRCS      := kernel/main.c drivers/serial.c drivers/mouse.c drivers/keyboard.c drivers/keyboard_core.c arch/x86/gdt.c arch/x86/idt.c arch/x86/exception.c arch/x86/pic.c arch/x86/irq_handler.c mm/multiboot.c mm/pmm.c arch/x86/paging.c mm/kheap.c sched/task.c arch/x86/tss.c arch/x86/syscall_dispatch.c fs/vfs.c fs/ramfs.c fs/elf.c gfx/primitives.c gfx/font.c wm/window.c wm/wm.c wm/button.c app/calc.c
 
 # Objects (under build/)
 ASM_OBJS    := $(patsubst %.asm,$(BUILD_DIR)/%.o,$(notdir $(ASM_SRCS)))
@@ -62,7 +62,7 @@ $(ISO_OUT): $(KERNEL_ELF)
 
 # ── Link ──
 
-$(KERNEL_ELF): $(OBJS) linker.ld $(BUILD_DIR)/test_ramfs.h $(BUILD_DIR)/shell.h $(BUILD_DIR)/test_bad_ptr.h $(BUILD_DIR)/test_boundary.h $(BUILD_DIR)/test_null.h $(BUILD_DIR)/hello_elf.h $(BUILD_DIR)/regtest_a.h $(BUILD_DIR)/regtest_b.h $(BUILD_DIR)/test_probe_a.h $(BUILD_DIR)/test_probe_b.h wm/window.h wm/wm.h wm/button.h app/calc.h drivers/mouse.h drivers/keyboard.h
+$(KERNEL_ELF): $(OBJS) linker.ld $(BUILD_DIR)/test_ramfs.h $(BUILD_DIR)/shell.h $(BUILD_DIR)/test_bad_ptr.h $(BUILD_DIR)/test_boundary.h $(BUILD_DIR)/test_null.h $(BUILD_DIR)/hello_elf.h $(BUILD_DIR)/regtest_a.h $(BUILD_DIR)/regtest_b.h $(BUILD_DIR)/test_probe_a.h $(BUILD_DIR)/test_probe_b.h wm/window.h wm/wm.h wm/button.h app/calc.h drivers/mouse.h drivers/keyboard.h drivers/keyboard_core.h
 	$(LD) $(LDFLAGS) -o $@ $(OBJS)
 
 # ── Assemble (each .asm → build/<name>.o) ──
@@ -153,7 +153,10 @@ $(BUILD_DIR)/font.o: gfx/font.c gfx/font.h gfx/primitives.h | $(BUILD_DIR)
 $(BUILD_DIR)/mouse.o: drivers/mouse.c drivers/mouse.h drivers/serial.h gfx/primitives.h mm/multiboot.h arch/x86/idt.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/keyboard.o: drivers/keyboard.c drivers/keyboard.h arch/x86/idt.h drivers/serial.h | $(BUILD_DIR)
+$(BUILD_DIR)/keyboard.o: drivers/keyboard.c drivers/keyboard.h drivers/keyboard_core.h arch/x86/idt.h drivers/serial.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/keyboard_core.o: drivers/keyboard_core.c drivers/keyboard_core.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/window.o: wm/window.c wm/window.h gfx/primitives.h gfx/font.h | $(BUILD_DIR)

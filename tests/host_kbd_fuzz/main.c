@@ -1,0 +1,146 @@
+/* Host-side fuzz + differential test for drivers/keyboard_core.c.
+ *
+ * Checks per fed byte:
+ *   1. Bounded output: 0..KBD_OUT_MAX bytes, no zero character, no crash.
+ *   2. Shift bits change only for the four real Shift codes
+ *      (make 0x2A/0x36, break 0xAA/0xB6).
+ *   3. At checkpoints, a garbage stream is resynced by 0x00 (any state →
+ *      NORMAL, no output), then 0x1E must emit exactly 'a'/'A' as the
+ *      current modifiers dictate.
+ * Every byte is also compared against an independent reference model
+ * (ASCII, modifier bits and parser state). */
+
+#include <stdio.h>
+#include <stdint.h>
+#include <stdlib.h>
+
+#include "keyboard_core.h"
+#include "ref_model.h"
+
+#define SEED_COUNT 4
+#define BYTES_PER_SEED 1000000u
+#define CHECKPOINT_INTERVAL 1024u
+
+static ref_model_t ref;
+
+static uint32_t rng_state;
+
+static uint32_t rng_next(void)
+{
+    uint32_t x = rng_state;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    rng_state = x;
+    return x;
+}
+
+static const uint32_t seeds[SEED_COUNT] = {
+    0x12345678u, 0xDEADBEEFu, 0x0BADF00Du, 0x5EED1234u
+};
+
+static void fail(const char *prop, uint32_t seed, uint32_t index,
+                 uint8_t sc, unsigned got, unsigned want)
+{
+    fprintf(stderr,
+            "FAIL property=%s seed=0x%08X byte_index=%u scancode=0x%02X "
+            "got=%u want=%u\n", prop, seed, index, sc, got, want);
+    exit(1);
+}
+
+/* Feed one byte through core and reference, checking properties 1, 2 and
+ * differential equivalence.  The core's output is returned to the caller. */
+static void run_feed(uint32_t seed, uint32_t index, uint8_t sc,
+                     int check_shift, kbd_core_out_t *out)
+{
+    uint8_t ref_char = 0;
+    uint8_t *rp = &ref_char;
+    int ref_count;
+    uint32_t before = kbd_core_mods();
+
+    kbd_core_feed(sc, out);
+
+    if (out->count < 0 || out->count > KBD_OUT_MAX)
+        fail("out-bounds", seed, index, sc, (unsigned)out->count, KBD_OUT_MAX);
+    if (out->count == 1 && out->ascii[0] == 0)
+        fail("out-zero", seed, index, sc, 0, 1);
+
+    if (check_shift &&
+        ((before ^ kbd_core_mods()) & (KBD_MOD_LSHIFT | KBD_MOD_RSHIFT))) {
+        if (sc != 0x2A && sc != 0x36 && sc != 0xAA && sc != 0xB6)
+            fail("shift-changed-by-non-shift", seed, index, sc, sc, 0);
+    }
+
+    ref_count = ref_model_feed(&ref, sc, rp);
+    if (out->count != ref_count)
+        fail("diff-count", seed, index, sc,
+             (unsigned)out->count, (unsigned)ref_count);
+    if (out->count && out->ascii[0] != ref_char)
+        fail("diff-ascii", seed, index, sc, out->ascii[0], ref_char);
+    if (kbd_core_mods() != ref.mods)
+        fail("diff-mods", seed, index, sc, kbd_core_mods(), ref.mods);
+    if (kbd_core_state() != (uint8_t)ref.state)
+        fail("diff-state", seed, index, sc, kbd_core_state(), ref.state);
+}
+
+int main(void)
+{
+    unsigned total_emitted = 0, total_checkpoints = 0;
+    unsigned long long total_bytes = 0;
+
+    for (int s = 0; s < SEED_COUNT; s++) {
+        uint32_t seed = seeds[s];
+        unsigned emitted = 0, checkpoints = 0;
+        uint32_t index;
+
+        rng_state = seed ? seed : 1u;
+        kbd_core_reset();
+        ref_model_reset(&ref);
+
+        for (index = 0; index < BYTES_PER_SEED; index++) {
+            kbd_core_out_t out;
+            uint8_t sc = (uint8_t)rng_next();
+
+            run_feed(seed, index, sc, 1, &out);
+            emitted += (unsigned)out.count;
+
+            /* Property 3: garbage prefix, then two known-good bytes. */
+            if ((index + 1) % CHECKPOINT_INTERVAL == 0) {
+                int shift = (kbd_core_mods() &
+                             (KBD_MOD_LSHIFT | KBD_MOD_RSHIFT)) != 0;
+                int caps = (kbd_core_mods() & KBD_MOD_CAPS_LOCK) != 0;
+                uint8_t expect = (shift ^ caps) ? 'A' : 'a';
+
+                run_feed(seed, index, 0x00, 0, &out);
+                emitted += (unsigned)out.count;
+                if (kbd_core_state() != KBD_NORMAL)
+                    fail("resync-state", seed, index, 0x00,
+                         kbd_core_state(), KBD_NORMAL);
+                if (out.count != 0)
+                    fail("resync-output", seed, index, 0x00,
+                         (unsigned)out.count, 0);
+
+                index++;
+                run_feed(seed, index, 0x1E, 0, &out);
+                emitted += (unsigned)out.count;
+                if (out.count != 1 || out.ascii[0] != expect)
+                    fail("resync-letter", seed, index, 0x1E,
+                         out.count ? out.ascii[0] : 0, expect);
+                checkpoints++;
+            }
+        }
+
+        printf("seed=0x%08X bytes=%u emitted=%u checkpoints=%u ok\n",
+               seed, BYTES_PER_SEED + 2u * checkpoints, emitted, checkpoints);
+        total_emitted += emitted;
+        total_checkpoints += checkpoints;
+        total_bytes += BYTES_PER_SEED + 2ull * checkpoints;
+    }
+
+    printf("PASS seeds=%d bytes=%llu emitted=%u checkpoints=%u "
+           "properties=out-bounds,out-zero,shift-changed-by-non-shift,"
+           "resync-state,resync-output,resync-letter,diff-count,diff-ascii,"
+           "diff-mods,diff-state\n",
+           SEED_COUNT, total_bytes, total_emitted, total_checkpoints);
+    return 0;
+}
