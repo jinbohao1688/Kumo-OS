@@ -707,19 +707,25 @@ page starts with a valid block header”，与事实不符；按本次“仅改 
    `mods` 查表产生，事件同时携带 usage 与 ascii。
 2. **64 槽 SPSC 事件环**（容量 63，保留空/满区分）。IRQ1 只写 `key_head`，
    idle 消费者只写 `key_tail`；先写数据再推进 head，先读数据再推进 tail，
-   使用 `volatile` + 编译器屏障；不依赖 `cli`。消费者必须在 idle loop
-   （非 IF=0）运行，每轮最多取 32 个事件。
+   使用 `volatile` + 编译器屏障。环本身不依赖 `cli`；消费者在 idle loop
+   运行，**保持 IF=0**：每轮泵之前显式 `cli`（不增加 `sti`），每轮最多取
+   32 个事件。SPSC 规则保留，防止未来把泵移到 IF=1 上下文时退化。
 3. **单事件环 + READCHAR 路由**：IRQ 不再直接写旧 ASCII 环。idle 消费者
    在有文本框焦点时把事件交给控件，否则把带 `KEY_FLAG_ASCII` 的 make 事件
    写入旧 256 字节 ASCII 环，`keyboard_poll_char()` 签名与语义不变，
-   旧 shell 零改动。文本框获得焦点时清空旧 ASCII 环，防止陈旧输入泄漏。
+   旧 shell 零改动。文本框获得焦点时设置 pending 标志，由 idle 有界清空
+   旧 ASCII 环，防止陈旧输入泄漏。这是**有意的行为变化**：被丢弃的是
+   内核 256 字节环中尚未被 shell READCHAR 取走的字符；已经进入 shell
+   用户态行缓冲的字符不受影响。选择丢弃是为了避免失焦后出现延迟幽灵
+   输入，输入归属以点击瞬间的焦点为准。
 4. **键盘焦点由 WM 单一持有**（`textbox_t *g_kbd_focus`）。点击文本框设置，
    点击非文本框清除；`wm_remove_window()` 必须调用 `wm_clear_focus_for(win)`，
    保证“窗口不在 Z 序数组中时没有指向其控件的焦点”。焦点读写用短
    `cli/sti` 临界区固定顺序。
 5. **文本框模型/渲染分离**：`textbox_t` 保存 `buf/len/cursor`，`textbox_draw`
-   负责绘制。第一版只做单行、固定 64 字节、插入/退格/删除/左右/Home/End，
-   不做选区、剪贴板、多行、滚屏、光标闪烁和 Enter 提交。
+   负责绘制。第一版只做单行、固定 128 字节、插入/退格/删除/左右/Home/End，
+   不做选区、剪贴板、多行、滚屏、光标闪烁和 Enter 提交。初稿的 64 字节
+   没有技术依据，按与 shell 行缓冲（127 字符）同量级的约定改为 128。
 6. **宿主机可测试性**：把状态机与映射表抽为纯函数
    `drivers/keyboard_core.c`，驱动层只保留 I/O、事件环与 READCHAR 环。
    宿主 fuzz 的恢复属性为：垃圾前缀后喂 2 个干净字节，断言
@@ -742,3 +748,41 @@ page starts with a valid block header”，与事实不符；按本次“仅改 
 - `sizeof(key_event_t)` 变化会破坏容量计算，静态断言强制同步。
 - typematic 软件重复、8042 初始化、LED 同步仍为技术债（Decision-015）。
 - 扩展键映射须先用 QEMU trace 实测 Set 1 字节再写断言。
+
+**补充（2026-11-14 审阅）**：
+
+1. **ASCII 路由的延迟分析**：当前 IRQ0 抢占周期 `T ≈ 54.9 ms`，环形轮转下
+   有 `K` 个可运行任务时 idle 最坏间隔为 `K × T`；每轮泵最多 32 个事件，
+   63 槽积压最坏需 2 轮，即约 `2K × T`（当前 `K≈2` 时约 110–220 ms）。
+   idle 服务率约 `582/K 事件/s`，而普通打字约 10–20 事件/s、按住键的
+   typematic 上限约 60 事件/s；持续溢出条件约 `K > 9.7`，突发溢出需
+   约 1.05 s 没有 idle 轮次（或 IRQ1 被屏蔽同等时间）。注意 8042 输出
+   缓冲只有 1 字节，长时间屏蔽 IRQ1 会先在硬件层丢字节，软件计数看不到。
+   **方案 A（推荐）：保持 idle 路由**，延迟有界、IRQ 路径最小、与阶段 18
+   一致；**方案 B：IRQ 内直接路由 ASCII**，延迟更低但引入焦点竞争与双路径
+   语义，GUI 事件仍需事件环。仅当 T8 实测不可接受时，才考虑只把“无焦点
+   的 ASCII 路由”移入 IRQ。
+2. **IF 状态定为 IF=0 的有界泵**：`task_yield()` 返回 idle 时 IF=0，
+   `wm_flush_dirty()` 末尾会 `sti`，因此 idle 每轮在泵之前显式 `cli`，
+   **不为阶段 20 增加 `sti`**。泵上界 32 个事件，cli 窗口远小于一次重绘。
+   旧 ASCII 环的生产者（idle 泵，IF=0）与消费者（READCHAR 系统调用，
+   0xEE 门，IF=0）在单核上不可能并发；焦点切换时由同一个泵清空，也安全。
+   SPSC 规则保留，防未来改动。
+3. **文本框容量改为 128 字节**：初稿 64 无技术依据；128 与 shell 行缓冲
+   （127 字符 + 终止符）同量级，仅增加 64 字节常驻内存。
+4. **焦点清空旧 ASCII 环是有意行为变化**：丢弃的是内核环中尚未被
+   READCHAR 取走的字符；shell 已进入用户态行缓冲的内容不受影响。理由与
+   丢失范围见 `docs/phase20-design.md` 第 4 节。
+5. **验证新增 T8**：DEV 下运行不让出的 CPU 密集用户任务并连续输入，
+   观察不挂起、`key_drop_count` 预期为 0、延迟不超过 `2K × T`、
+   任务结束后输入恢复。
+6. **IRQ12 共享状态核查（2026-11-14）**：IRQ12 路径确实写 `g_dirty`
+   （`on_mouse_move()` → `wm_mark_dirty()`），并通过 `wm_handle_click()`
+   的置顶路径调用 `wm_draw_all()`；mouse 驱动还共享 framebuffer 与
+   `cursor_backup/old/visible`。现有 `wm_flush_dirty()` 用 `cli` 快照
+   `g_dirty` 并在 `cli` 下完成绘制，IRQ12 只能在这两个窗口之外写。
+   阶段 20 的泵不触碰这些状态且在 IF=0 下运行，因此 IRQ12 不可能插入
+   泵；保持 IF=0 泵安全。详见 `docs/phase20-design.md` 3.5 节。
+7. **PIT 频率技术债**：`K × T`（`K≈2` 约 110–220 ms）的来源是 18.2 Hz
+   PIT。提高 PIT 频率需评估 tick 输出、调度粒度与诊断噪声，另立
+   定时器/调度项目，不在阶段 20 范围。
