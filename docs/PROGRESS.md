@@ -1167,6 +1167,7 @@ Decision-012。
 |------|------|---------|
 | 17 | 窗口关闭按钮 | X 按钮 + wm_remove_window + 幽灵按钮修复 + Decision-009 gate 规则 |
 | 18 | Damage Tracking | idle-loop 延迟重绘 + 脏矩形 AABB 合并 + 条纹残影根因定位 + Decision-011/012 |
+| 19 | PS/2 键盘驱动 | IRQ1 接入 + 基础 Set 1 映射 + 修饰键位图 + E0/E1 有界状态机 + 丢弃计数 + Decision-015 |
 
 ### 文件清单
 
@@ -1182,3 +1183,51 @@ docs/
   decisions.md       — +Decision-011（idle-loop 延迟重绘架构 + 卡死诊断时间线）,
                         +Decision-012（条纹残影完整排查 + 交叉验证失效方法论教训）
 ```
+
+## 阶段 19：PS/2 键盘驱动 ✓ (2026-11-14)
+
+### 驱动接入
+
+- [x] IDT[33] = IRQ1（0x8E 中断门，`irq1_entry`），解除主 PIC bit1 屏蔽
+- [x] 中断路径约束：一次 `inb(0x60)`、零 `outb`、零分配、零串口输出、零阻塞
+- [x] 256 字节 SPSC ASCII 环形缓冲（IRQ1 生产 / READCHAR 消费，两侧均 IF=0 且不可嵌套）
+- [x] `keyboard_init()` 在 shell 启动前调用，随后 `sti` 进入 idle/scheduler 循环
+
+### 基础 Set 1 映射与修饰键
+
+- [x] scancode 0..127 → ASCII 基础表 + Shift 表（0 = 无映射）
+- [x] 左右 Shift 独立位图（`MOD_LSHIFT` / `MOD_RSHIFT`），释放其一不影响另一位
+- [x] Caps Lock 仅作用于字母键（XOR Shift），数字/标点只看 Shift；typematic 重复 make 不重复翻转
+- [x] 主表核对：非字符键位为 0；`0x37` 为 `'*'`；`kp_0`（0x52）无映射（未实现 NumLock）
+
+### 扩展码有界状态机
+
+- [x] `E0` 前缀：假 Shift（E0 2A/36/AA/B6）与 E0 1C（小键盘 Enter）不产字符、不改修饰键；E0 35 放行 `'/'`
+- [x] `E1` Pause 六字节序列：E1 1D 45 E1 9D C5 整体吞掉
+- [x] 单字节最多一次重投递（循环 + 标志，无递归），中断栈深度恒定
+- [x] 任意垃圾前缀后可恢复：不匹配时回到 `KBD_NORMAL` 并重投递当前字节
+
+### 诊断与文档
+
+- [x] 环形缓冲满时递增 `kbd_drop_count`；仅 DEV_BUILD 下由 `keyboard_poll_char()` 一次性报告（Decision-013：有界输出）
+- [x] release 二进制确认不含 `[kbd] dropped=`
+- [x] `user/shell.asm` READCHAR 注释更正为“non-blocking keyboard read (IRQ1 ring buffer)”
+- [x] Decision-015 记录 typematic / 8042 初始化 / LED 同步三项技术债与已知限制
+
+### 验证结果
+
+| 场景 | 输入 | 预期/实测 |
+|------|------|-----------|
+| V1 | Shift+a、退格 | `A` 后删除 |
+| V2 | CapsLock a 1、Shift a、Shift 1、CapsLock | `A1a!a` |
+| V3 | help + kp_enter + Enter + kp_divide/kp_0/kp_multiply/up | kp_enter 不提交；`/`、无字符、`*`、方向键无字符 |
+| V4 | Print + a + Pause + a | `aa`（假 Shift 不污染修饰键） |
+| V5 | 20×(help/ls/echo hi) | prompts=61, available=20, help_lines=20, ls_listing=23, ticks=22, dropped=0 |
+| V6 | 双 Shift 按下，分别先释放左/右 | `AAaBBb` |
+
+### 踩坑：历史堆缺陷在 `help` 时暴露
+
+键盘验收期间 `help` 回车后系统挂起，现场表现为 IF=0、IRQ1 不响应，初看像键盘问题。
+QEMU monitor 显示 EIP 落在 `coalesce_backward()` 循环，根因是阶段 3/8b 的多页块
+与“页首必为块头”假设冲突，属堆缺陷而非键盘缺陷。修复见 Decision-014 与
+`docs/milestone-review-phase13-19.md` 的教训条目——**症状在 IRQ1 不等于根因在 IRQ1**。

@@ -658,3 +658,38 @@ release 下 20 次 `help` + `ls` + `echo hi` 全部返回提示符，`CPL=3`，
   中断子系统**；必须先看 EIP 落在哪个循环。
 - `mm/kheap.h` 的旧注释仍宣称“blocks never span pages”，属于同一假设的
   文档残留，待后续堆相关提交修正。
+
+---
+
+## 阶段 19：QEMU 输入注入与 Set 1 字节序列 (2026-11-14)
+
+**背景**：键盘补完的验证依赖“按下某个键后驱动实际收到哪些字节”。QEMU 的
+`sendkey` 走的是 QEMU 内部键盘模型 → i8042（translation 开启）→ Set 1，
+与真实键盘路径不完全相同，必须以 trace/HMP 实测为准，不能凭 Set 1 规范猜。
+
+**实测序列（QEMU 默认 8042 translation 开启，驱动看到的是 Set 1）**：
+
+| 键 | QEMU 内部（Set 2） | 驱动收到（Set 1） |
+|---|---|---|
+| Print | `E0 12 E0 7C` / `E0 F0 7C E0 F0 12` | `E0 2A E0 37` / `E0 B7 E0 AA` |
+| Pause | `E1 14 77 E1 F0 14 F0 77` | `E1 1D 45 E1 9D C5` |
+| keypad 0 | `70 F0 70` | `52 D2` |
+| keypad * | `7C F0 7C` | `37 B7` |
+| keypad / | — | `E0 35` |
+| keypad Enter | — | `E0 1C` |
+
+**关键点**：
+- Print 实际是“假 Shift + keypad *”，早期主表会把 `0x37` 输出成 `'*'`。
+  扩展码必须独立处理，假 Shift（E0 2A/36/AA/B6）不能改动修饰键状态。
+- Pause 是 E1 六字节序列，状态机需要逐字节匹配并在失配时回退重投递。
+- keypad 0 在未实现 NumLock 时没有字符映射（主表 0x52 为 0），不要误以为
+  是驱动丢字节。
+
+**QEMU monitor `sendkey` 的 hold_ms 不可靠**：`sendkey shift 6000` 之后再
+发其他 `sendkey` 会与挂起的 release 调度冲突，实测出现双 Shift 场景输出
+`aa`、后续 `help` 完全丢失。需要测试“双修饰键同时按下、分别释放”时，
+改用 QMP `input-send-event`（`type: key`，可独立指定 down/up），每次事件后
+留固定 settle 时间。这类失败是测试工具限制，不是驱动缺陷——报告时要区分。
+
+**验证纪律**：自动化场景（V1-V6）只能证明字节解释正确；鼠标点击/拖拽等
+需要真实输入设备的人工交互，在无头环境不能声称已验证，应单列“待用户本地确认”。

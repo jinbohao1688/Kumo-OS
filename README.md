@@ -44,13 +44,15 @@
 - Shell（内建命令：help / ls / cat / echo / run / exec）
 - ELF32 可执行文件加载器
 
-### GUI 扩展（阶段 9–17）
+### GUI 扩展（阶段 9–19）
 - Framebuffer 图形驱动（Multiboot2 framebuffer tag）
 - 2D 绘图原语（像素/直线/矩形）+ 自制 8×16 位图字体（无第三方版权依赖）
 - PS/2 鼠标驱动（IRQ12，完整寄存器现场保护）
+- PS/2 键盘驱动（IRQ1，基础 Set 1 映射、左右 Shift 独立、Caps Lock、0xE0/0xE1 扩展码有界状态机）
 - 每任务独立页目录 —— 真正的进程内存隔离
 - 窗口系统：多窗口 Z 序合成、点击置顶、标题栏拖动、关闭按钮
 - 按钮控件（符合行业标准交互手势：释放位置决定触发/取消，与 Windows/macOS/GTK/Qt 行为一致）
+- Damage Tracking：脏矩形 AABB 合并 + 空闲循环增量重绘
 - 图形计算器应用（内核态实现，验证完整的窗口 + 控件 + 应用分层架构）
 
 ## 工程亮点
@@ -90,14 +92,14 @@ boot/       引导相关：Multiboot2 头、GRUB 配置
 arch/x86/   架构相关：GDT/IDT/分页/上下文切换/中断服务例程
 kernel/     内核核心：初始化流程、syscall 分发
 mm/         内存管理：物理页帧分配器、内核堆
-drivers/    设备驱动：串口、VGA、framebuffer、PS/2 鼠标
+drivers/    设备驱动：串口、VGA、framebuffer、PS/2 鼠标、PS/2 键盘
 gfx/        2D 图形原语、位图字体
-wm/         窗口管理器：窗口、Z序合成、按钮控件
+wm/         窗口管理器：窗口、Z序合成、脏矩形重绘、按钮控件
 app/        图形应用：计算器
 fs/         文件系统：VFS + RamFS、ELF 加载器
 sched/      调度器：任务控制块、上下文切换
-shell/      Shell 实现
-libs/       内核态最小运行时库
+user/       用户态程序源码（NASM PIC，含 shell）
+tools/      构建脚本、镜像打包脚本
 docs/       架构决策记录（decisions.md）、踩坑经验（phase-notes.md）、
             里程碑回顾、GUI 路线图
 ```
@@ -117,8 +119,8 @@ docs/       架构决策记录（decisions.md）、踩坑经验（phase-notes.md
 
 GUI 相关的骨架能力（窗口、图形、鼠标交互）已经完成到"简单 hobby OS"级别（对标 SerenityOS / ToaruOS 早期阶段的目标）。后续方向包括：
 
-- 补完桌面体验：Damage Tracking（脏矩形重绘，优化当前的全屏重绘性能问题。窗口关闭按钮已在阶段 17 完成）
-- 键盘驱动 + 文本输入控件
+- ~~补完桌面体验：Damage Tracking~~ ✓（阶段 18 完成）
+- ~~键盘驱动~~ ✓（阶段 19 完成）；文本输入控件（阶段 20）
 - 持久化存储（真实磁盘驱动 + 文件系统，当前的 RamFS 关机即清空）
 - 用户态 GUI 架构迁移（当前所有窗口/绘图逻辑运行在内核态，是权宜之计）
 
