@@ -473,6 +473,116 @@ static void on_mouse_click(int32_t x, int32_t y, uint8_t buttons)
     }
 }
 
+#ifdef KUMO_DEV_BUILD
+/* ── Phase 20 DEV self-test: focus routing ──
+ * Builds a throwaway "focus holder" plus window, so it changes visible
+ * state and is gated by KUMO_DEV_BUILD (Decision-009). */
+static window_t g_dev_kbd_win;
+static int      g_dev_kbd_keys;
+static uint8_t  g_dev_kbd_last_ascii;
+
+static void dev_kbd_on_key(key_focus_t *self, const key_event_t *ev)
+{
+    (void)self;
+    g_dev_kbd_keys++;
+    if (ev->pressed && (ev->flags & KEY_FLAG_ASCII))
+        g_dev_kbd_last_ascii = ev->ascii;
+}
+
+static void phase20_focus_selftest(void)
+{
+    key_focus_t focus;
+    uint32_t drops_before, drops_after;
+    int fail = 0;
+    int drained = 0;
+
+    g_dev_kbd_win.x = 20;  g_dev_kbd_win.y = 20;
+    g_dev_kbd_win.w = 120; g_dev_kbd_win.h = 60;
+    g_dev_kbd_win.title = "KbdTest";
+    g_dev_kbd_win.title_bar_color = 0;
+    g_dev_kbd_win.body_color = 0;
+    g_dev_kbd_win.on_redraw = 0;
+    wm_add_window(&g_dev_kbd_win);
+
+    focus.on_key = dev_kbd_on_key;
+    focus.window = &g_dev_kbd_win;
+
+    serial_write_string("Phase 20 [dev]: focus routing self-test\n");
+
+    /* 1. No focus: 'a' reaches the READCHAR ring. */
+    keyboard_dev_feed(0x1E);
+    keyboard_pump_events();
+
+    /* 2. Focus + stale flush: 'a' must be discarded, 'x' goes to the
+     *    focus holder and never reaches the shell ring. */
+    wm_set_key_focus(&focus);
+    keyboard_dev_feed(0x2D);              /* 'x' make */
+    g_dev_kbd_keys = 0;
+    g_dev_kbd_last_ascii = 0;
+    keyboard_pump_events();
+
+    if (g_dev_kbd_keys != 1 || g_dev_kbd_last_ascii != 'x')
+        fail |= 1;
+    if (keyboard_poll_char() != -1)
+        fail |= 2;
+
+    /* 3. Removing the focused window clears focus. */
+    wm_remove_window(&g_dev_kbd_win);
+    if (wm_get_key_focus() != NULL)
+        fail |= 4;
+    if (wm_is_window_active(&g_dev_kbd_win))
+        fail |= 8;
+
+    /* 4. Keyboard returns to the shell. */
+    keyboard_dev_feed(0x15);              /* 'y' make */
+    keyboard_pump_events();
+    if (keyboard_poll_char() != 'y')
+        fail |= 16;
+    keyboard_dev_feed(0x95);              /* 'y' break */
+    keyboard_pump_events();
+    if (keyboard_poll_char() != -1)
+        fail |= 32;
+
+    /* 5. Burst bound (informational, not a pass/fail gate): 64 events
+     *    into a 63-slot ring should drop exactly one. */
+    drops_before = keyboard_dev_event_drops();
+    for (int i = 0; i < 64; i++)
+        keyboard_dev_feed(0x1E);          /* 'a' make */
+    drops_after = keyboard_dev_event_drops();
+    keyboard_pump_events();
+    keyboard_pump_events();
+    keyboard_pump_events();
+    while (drained < 256 && keyboard_poll_char() != -1)
+        drained++;
+
+    serial_write_string("Phase 20 [dev]: burst injected=64 dropped=");
+    serial_write_hex(drops_after - drops_before);
+    serial_write_string(" drained=");
+    serial_write_hex((uint32_t)drained);
+    serial_write_string("\n");
+
+    if (fail) {
+        serial_write_string("Phase 20 [dev]: focus routing self-test FAIL mask=");
+        serial_write_hex((uint32_t)fail);
+        serial_write_string("\n");
+    } else {
+        serial_write_string("Phase 20 [dev]: focus routing self-test PASS\n");
+    }
+}
+#endif /* KUMO_DEV_BUILD */
+
+#if defined(KUMO_DEV_BUILD) && defined(KUMO_T8_TEST)
+/* T8: never yields; the 18.2 Hz timer must still preempt it. */
+static void t8_spin_task(void)
+{
+    volatile uint32_t x = 1;
+
+    __asm__ volatile("sti");
+    for (;;)
+        x = x * 1103515245u + 12345u;
+}
+#endif
+
 void kmain(unsigned int magic, void *multiboot_info) {
     serial_init();
     serial_write_string("Kumo OS booted.\n");
@@ -548,6 +658,13 @@ void kmain(unsigned int magic, void *multiboot_info) {
 
         /* Phase 19: Keyboard driver — wire IRQ1 + unmask. */
         keyboard_init();
+
+        /* Phase 20: route key events through the WM focus dispatcher. */
+        wm_init();
+
+#ifdef KUMO_DEV_BUILD
+        phase20_focus_selftest();
+#endif
 
         /* Phase 15: register click callback → calc + wm */
         g_mouse_click_callback = on_mouse_click;
@@ -903,8 +1020,10 @@ void kmain(unsigned int magic, void *multiboot_info) {
      *   make DEV_BUILD=1
      * or add -DKUMO_DEV_BUILD to CFLAGS.
      *
-     * Included only in DEV_BUILD builds (make DEV_BUILD=1). */
-#ifdef KUMO_DEV_BUILD
+     * Included only in DEV_BUILD builds (make DEV_BUILD=1), except the
+     * T8 keyboard-latency build where the deliberate #PF would halt the
+     * shell before the test can run. */
+#if defined(KUMO_DEV_BUILD) && !defined(KUMO_T8_TEST)
     serial_write_string("\n=== Phase 12: Isolation verification ===\n");
     {
         uint32_t pa_page = pmm_alloc_user_page();
@@ -926,6 +1045,12 @@ void kmain(unsigned int magic, void *multiboot_info) {
         serial_write_string("\n");
     }
 #endif /* KUMO_DEV_BUILD */
+
+#if defined(KUMO_DEV_BUILD) && defined(KUMO_T8_TEST)
+    /* T8: CPU-bound, never-yielding task.  It must not starve idle. */
+    task_create(t8_spin_task);
+    serial_write_string("[t8] no-yield spin task created\n");
+#endif
 
     /* Drain any PS/2 mouse bytes that arrived after mouse_init.
      * The mouse starts streaming after Enable Reporting and may have

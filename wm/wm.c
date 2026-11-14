@@ -3,10 +3,59 @@
 #include "../gfx/primitives.h"
 #include "../mm/multiboot.h"
 #include "../drivers/mouse.h"
+#include "../drivers/keyboard.h"
 #include "../drivers/serial.h"
 
 static window_t *g_windows[MAX_WINDOWS];
 static int       g_window_count;
+
+/* ── Phase 20: single keyboard focus ── */
+static key_focus_t *g_key_focus;
+
+void wm_init(void)
+{
+    keyboard_set_key_sink(wm_dispatch_key);
+}
+
+/* Single-core word store; the idle pump runs IF=0, so a focus change made
+ * from IRQ12 cannot interleave with routing. */
+void wm_set_key_focus(key_focus_t *f)
+{
+    g_key_focus = f;
+    if (f)
+        kbd_ascii_request_flush();
+}
+
+void wm_clear_key_focus(void)
+{
+    g_key_focus = NULL;
+}
+
+key_focus_t *wm_get_key_focus(void)
+{
+    return g_key_focus;
+}
+
+ascii_route_t wm_ascii_route(void)
+{
+    return g_key_focus ? ASCII_ROUTE_WIDGET : ASCII_ROUTE_CONSOLE;
+}
+
+/* Runs inside keyboard_pump_events() with IF=0. */
+void wm_dispatch_key(const key_event_t *ev)
+{
+    key_focus_t *f = g_key_focus;
+
+    if (wm_ascii_route() == ASCII_ROUTE_WIDGET) {
+        if (f->on_key)
+            f->on_key(f, ev);
+        return;
+    }
+
+    /* No focus: legacy shell path, exactly the bytes IRQ1 used to push. */
+    if (ev->pressed && (ev->flags & KEY_FLAG_ASCII))
+        kbd_ascii_push(ev->ascii);
+}
 
 /* ── Phase 18 step 1: Damage tracking state (drag only) ── */
 static struct {
@@ -109,6 +158,13 @@ void wm_remove_window(window_t *win)
         if (g_windows[i] == win) { idx = i; break; }
     }
     if (idx < 0) return;
+
+    /* Invariant: a window outside the Z-order must not retain keyboard
+     * focus, or the idle pump would route keys to a dead widget. */
+    if (g_key_focus && g_key_focus->window == win) {
+        g_key_focus = NULL;
+        serial_write_string("WM: keyboard focus cleared (window removed)\n");
+    }
 
     serial_write_string("WM: removing '");
     serial_write_string((char *)win->title);

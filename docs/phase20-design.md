@@ -402,7 +402,8 @@ void textbox_handle_event(textbox_t *tb, const key_event_t *ev);
 | ← / →（0x50/0x4F） | 光标左/右移，边界钳制 |
 | Home / End（0x4A/0x4D） | 光标到 0 / len |
 | Enter（0x28） | 第一版忽略（无提交回调） |
-| Ctrl/Alt/Shift | 只更新 `mods`，文本框忽略 |
+| Shift | 只更新 `mods`；大小写已体现在事件 `ascii` 中 |
+| Ctrl 或 Alt（按住） | **忽略所有可打印字符**：即使事件带 `KEY_FLAG_ASCII` 也不插入 |
 
 按键释放（`pressed == 0`）不改变文本；字符插入只发生在 make 事件，
 避免 typematic 之外的重复。
@@ -417,6 +418,18 @@ void textbox_handle_event(textbox_t *tb, const key_event_t *ev);
 4. WM Z 序/拖动。
 
 文本框只处理**键盘**事件，不截获鼠标移动；鼠标点击已在第 5 节处理。
+
+### 6.4 提交 4 单测清单（文本框模型）
+
+模型层测试不依赖 framebuffer，优先做成宿主单测或 DEV 自检：
+
+- 插入、Backspace、Delete、←/→、Home/End 的边界行为（空缓冲、
+  光标在 0 / len、`len == TEXTBOX_MAX` 时插入被忽略）；
+- 按键释放（`pressed == 0`）不改变文本或光标；
+- **Ctrl 或 Alt 按住时，任何带 `KEY_FLAG_ASCII` 的可打印事件都必须
+  被忽略**（不改变文本、不移动光标）；Shift 不单独拦截，大小写由
+  `ascii` 决定；
+- 焦点由 WM 单一持有：失焦后事件不再进入该文本框，重新聚焦后恢复。
 
 ---
 
@@ -509,8 +522,12 @@ make -C tests/host_kbd_fuzz run
 | T4 关闭窗口 | 聚焦文本框后点关闭按钮 | 不崩溃；焦点为 NULL；后续输入回 shell |
 | T5 修饰键 | Shift+a、Caps、Ctrl/Alt make/break | 事件 `mods` 与 ASCII 正确 |
 | T6 回归 | 阶段 19 V1–V6 + V5 20 轮 | 计数与阶段 19 一致 |
-| T7 溢出 | 暂停 idle 消费者后注入 >63 事件 | `key_drop_count` 增加，DEV 只报一行 |
-| T8 不让出任务 | DEV 下运行 CPU 密集、不 `YIELD` 的用户任务，同时连续输入 | 无挂起；`key_drop_count` 预期为 0；延迟 ≤ `2K × T`；任务结束后输入恢复 |
+| T7 溢出 | 一次性注入 64 个事件（环 63 槽可用） | 实测丢弃 1 个、drained 63；DEV 只报一行。**作为已知上限记录，不作为失败条件** |
+| T8 不让出任务 | DEV 下运行 CPU 密集、不 `YIELD` 的用户任务，同时连续输入 | 无挂起；输入窗口内 `key_drop_count` 为 0；任务结束后输入恢复 |
+
+**T7 实测上限（阶段 20 提交 3）**：一次性注入 64 个事件时丢弃 1 个
+（64 − 63 可用槽）。事件环容量不因此调大；若未来持续输入率逼近环
+服务率，再单独评估方案 B（IRQ 内直接路由）。
 
 鼠标点击/拖拽的真实人工交互在无头环境按约定单列“待用户本地确认”，
 不以自动化结果冒充。

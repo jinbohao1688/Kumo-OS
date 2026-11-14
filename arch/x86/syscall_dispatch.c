@@ -66,11 +66,35 @@ uint32_t syscall_dispatch(uint32_t num, uint32_t a1, uint32_t a2,
     case SYSCALL_CLOSE:
         return (uint32_t)vfs_close((int)a1);
 
-    case SYSCALL_READCHAR:
+    case SYSCALL_READCHAR: {
         /* Non-blocking keyboard read.  Shell polls this + yields if no data.
          * READCHAR is currently only used by the shell task — if multiple
          * tasks call it, they will race for keyboard input bytes. */
-        return (uint32_t)keyboard_poll_char();
+        int c = keyboard_poll_char();
+#if defined(KUMO_DEV_BUILD) && defined(KUMO_T8_TEST)
+        /* One bounded line when the T8 harness has delivered all 200
+         * characters (Decision-013).  Drop counters are sampled at the
+         * first read so the DEV self-test burst is not attributed to T8. */
+        static uint32_t t8_reads, t8_base_ev, t8_base_ascii;
+        if (c >= 0) {
+            if (t8_reads == 0) {
+                t8_base_ev = keyboard_dev_event_drops();
+                t8_base_ascii = keyboard_dev_ascii_drops();
+            }
+            t8_reads++;
+            if (t8_reads == 200) {
+                serial_write_string("[t8] shell_readchars=200 event_drops=");
+                serial_write_hex(keyboard_dev_event_drops() - t8_base_ev);
+                serial_write_string(" event_drops_total=");
+                serial_write_hex(keyboard_dev_event_drops());
+                serial_write_string(" ascii_drops=");
+                serial_write_hex(keyboard_dev_ascii_drops() - t8_base_ascii);
+                serial_write_string("\n");
+            }
+        }
+#endif
+        return (uint32_t)c;
+    }
 
     case SYSCALL_READDIR: {
         char kpath[256];

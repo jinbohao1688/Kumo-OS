@@ -1231,3 +1231,36 @@ docs/
 QEMU monitor 显示 EIP 落在 `coalesce_backward()` 循环，根因是阶段 3/8b 的多页块
 与“页首必为块头”假设冲突，属堆缺陷而非键盘缺陷。修复见 Decision-014 与
 `docs/milestone-review-phase13-19.md` 的教训条目——**症状在 IRQ1 不等于根因在 IRQ1**。
+
+## 阶段 20：按键事件接口与文本框控件（进行中）
+
+### 提交 0–2（已合入）
+
+- 抽取 `drivers/keyboard_core.{c,h}` 纯逻辑 + 宿主机 fuzz/差分/黄金向量 + `make test`
+- 64 槽 SPSC 事件环（63 可用）、`key_event_t`（6 字节静态断言）
+- E0 扩展键映射（方向/编辑/小键盘/右 Ctrl/Alt/Print/GUI/Menu）；假 Shift 与 Pause 不发事件
+- DEV 有界事件 trace（仅前 16 个，从 idle 泵打印，遵守 Decision-013）
+
+### 提交 3：WM 焦点与路由（2026-11-14）
+
+- [x] `key_focus_t` + `wm_set_key_focus/clear/get`、`wm_dispatch_key`、`wm_ascii_route`
+- [x] IRQ1 不再写旧 ASCII 环：只入事件环（一次 `inb` + 至多一次入队）
+- [x] idle 泵（IF=0）按路由分发：有焦点 → `on_key`；无焦点 → `pressed && KEY_FLAG_ASCII` 写入旧环
+- [x] 获得焦点时请求清空旧 ASCII 环，由空闲泵有界清空（最多 256 字节）
+- [x] `wm_remove_window()` 在窗口持有焦点时强制清空焦点
+
+### 验证结果（提交 3）
+
+| 项 | 结果 |
+|----|------|
+| make test | GOLDEN 12 + 4 seeds × 1,001,952 bytes（普通 + ASan/UBSan）全部 PASS |
+| V1–V6 / V5 | V1=7735, V2=7747, V3=7992, V4=7735, V6=7995；V5 prompts=61/available=20/help_lines=20/ls_listing=23/dropped=0，与提交 2 一致 |
+| DEV 焦点自检 | PASS（焦点字符不进 shell 环；关窗后焦点 NULL；输入回 shell） |
+| T7 突发 | 注入 64 事件，丢弃 1（63 槽可用），drained 63；DEV 只报一行 |
+| T8 | 不让出任务 + 18.7 char/s × 200：shell_readchars=200，输入窗口内 event_drops=0、ascii_drops=0，无挂起 |
+| IRQ 审查 | 仅 `inb(0x60)` + `key_ring_put`；无 outb/serial/kmalloc/draw |
+| release 字符串 | 不含 `[kbd] ev/events=/dropped=`、`Phase 20 [dev]`、`[t8]` |
+
+T1（文本框基础输入）依赖提交 4 的文本框，尚未验证；T3 的“失焦回 shell”
+由 DEV 焦点自检等价覆盖。T8 与 DEV 自检共用 DEV_BUILD；T8 的 spin 任务
+另需 `-DKUMO_T8_TEST`，该构建下跳过会主动 `#PF` 的 Phase 12 probe。

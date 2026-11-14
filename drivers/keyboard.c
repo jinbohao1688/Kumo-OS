@@ -22,16 +22,21 @@ static inline void outb(uint16_t port, uint8_t val)
 #define PS2_DATA    0x60
 #define PIC1_DATA   0x21
 
-/* ── Ring buffer ──
- * Single-producer (IRQ1) / single-consumer (READCHAR).  No cli needed:
- * both sides run with IF=0 (interrupt gate 0x8E for IRQ1, syscall gate
- * 0xEE for READCHAR) and are non-nestable on this single core. */
+/* ── Legacy ASCII ring (READCHAR compatibility) ──
+ * Phase 20 moved the producer from IRQ1 to the idle pump, so the WM can
+ * route ASCII either here (no focus) or to a focused widget.  Producer
+ * (idle pump) and consumer (READCHAR, syscall gate 0xEE) both run with
+ * IF=0 and are non-nestable on this single core. */
 #define KBD_RING_SIZE 256
 
 static volatile uint8_t kbd_ring[KBD_RING_SIZE];
-static volatile uint32_t kbd_head;         /* IRQ1 writes here */
+static volatile uint32_t kbd_head;         /* idle pump writes here */
 static volatile uint32_t kbd_tail;         /* poll_char reads here */
 static volatile uint32_t kbd_drop_count;   /* full-buffer drops */
+
+/* Set when a widget gains focus; the idle pump then drops any stale
+ * shell input so it cannot leak into the widget (or vice versa). */
+static volatile int kbd_ascii_flush_requested;
 
 static void kbd_ring_put(uint8_t c)
 {
@@ -63,6 +68,26 @@ int keyboard_poll_char(void)
     return (int)c;
 }
 
+void kbd_ascii_push(uint8_t c)
+{
+    kbd_ring_put(c);
+}
+
+void kbd_ascii_request_flush(void)
+{
+    kbd_ascii_flush_requested = 1;
+}
+
+/* Bounded by the ring capacity: at most KBD_RING_SIZE pops.  Runs in the
+ * IF=0 idle pump, so READCHAR cannot observe a half-drained ring. */
+void kbd_ascii_flush_pending(void)
+{
+    if (!kbd_ascii_flush_requested) return;
+    kbd_ascii_flush_requested = 0;
+    for (uint32_t n = 0; n < KBD_RING_SIZE && kbd_tail != kbd_head; n++)
+        kbd_tail = (kbd_tail + 1) % KBD_RING_SIZE;
+}
+
 /* ── Key-event ring ──
  * 64 slots, one kept free to distinguish empty from full → 63 usable.
  * Single-producer (IRQ1 writes key_head, data before index) / single-
@@ -76,6 +101,7 @@ static volatile uint32_t key_head;
 static volatile uint32_t key_tail;
 static volatile uint32_t key_drop_count;
 static uint32_t key_consumed;   /* idle pump only */
+static kbd_key_sink_t key_sink; /* idle pump only (WM routing) */
 
 static void key_ring_put(const key_event_t *ev)
 {
@@ -89,12 +115,21 @@ static void key_ring_put(const key_event_t *ev)
     key_head = next;
 }
 
-/* Bounded consumer: at most 32 events per call.  No focus-aware routing
- * exists yet, so events are consumed and discarded; the routing commit
- * hands them to the textbox or the READCHAR compatibility ring. */
+void keyboard_set_key_sink(kbd_key_sink_t sink)
+{
+    key_sink = sink;
+}
+
+/* Bounded consumer: at most 32 events per call.  Each event goes to the
+ * registered sink (WM focus routing); with no sink yet, ASCII makes fall
+ * back to the legacy READCHAR ring.  Both paths run under IF=0 here. */
 void keyboard_pump_events(void)
 {
     int budget = 32;
+
+    /* Focus may have been granted since the last pump; discard any stale
+     * shell input before routing new events. */
+    kbd_ascii_flush_pending();
 
     while (budget-- > 0 && key_tail != key_head) {
         key_event_t ev = key_ring[key_tail];
@@ -121,7 +156,10 @@ void keyboard_pump_events(void)
             serial_write_string("\n");
         }
 #endif
-        (void)ev;
+        if (key_sink)
+            key_sink(&ev);
+        else if (ev.pressed && (ev.flags & KEY_FLAG_ASCII))
+            kbd_ring_put(ev.ascii);
     }
 
 #ifdef KUMO_DEV_BUILD
@@ -141,19 +179,39 @@ void keyboard_pump_events(void)
 
 /* Scancode parsing (Set 1 tables, modifier state, E0/E1 machine) lives in
  * keyboard_core.c so it can be fuzzed on the host.  The driver keeps only
- * port I/O and the two rings.  One inb, at most one ASCII byte and one
- * event per IRQ; no outb, allocation, serial output or drawing here. */
+ * port I/O and the two rings.  One inb and at most one enqueue per IRQ;
+ * ASCII routing is deferred to the idle pump.  No outb, allocation,
+ * serial output or drawing here. */
 void keyboard_handle_interrupt(void)
 {
     kbd_core_out_t out;
 
     kbd_core_feed(inb(PS2_DATA), &out);
 
-    for (int i = 0; i < out.ascii_count; i++)
-        kbd_ring_put(out.ascii[i]);
     for (int i = 0; i < out.event_count; i++)
         key_ring_put(&out.events[i]);
 }
+
+#ifdef KUMO_DEV_BUILD
+void keyboard_dev_feed(uint8_t sc)
+{
+    kbd_core_out_t out;
+
+    kbd_core_feed(sc, &out);
+    for (int i = 0; i < out.event_count; i++)
+        key_ring_put(&out.events[i]);
+}
+
+uint32_t keyboard_dev_event_drops(void)
+{
+    return key_drop_count;
+}
+
+uint32_t keyboard_dev_ascii_drops(void)
+{
+    return kbd_drop_count;
+}
+#endif
 
 void keyboard_init(void)
 {
