@@ -28,19 +28,34 @@ static inline void outb(uint16_t port, uint8_t val)
 #define KBD_RING_SIZE 256
 
 static volatile uint8_t kbd_ring[KBD_RING_SIZE];
-static volatile uint32_t kbd_head;   /* IRQ1 writes here */
-static volatile uint32_t kbd_tail;   /* poll_char reads here */
+static volatile uint32_t kbd_head;         /* IRQ1 writes here */
+static volatile uint32_t kbd_tail;         /* poll_char reads here */
+static volatile uint32_t kbd_drop_count;   /* full-buffer drops */
 
 static void kbd_ring_put(uint8_t c)
 {
     uint32_t next = (kbd_head + 1) % KBD_RING_SIZE;
-    if (next == kbd_tail) return;   /* full — drop */
+    if (next == kbd_tail) {
+        kbd_drop_count++;
+        return;
+    }
     kbd_ring[kbd_head] = c;
     kbd_head = next;
 }
 
 int keyboard_poll_char(void)
 {
+#ifdef KUMO_DEV_BUILD
+    /* Non-interrupt path (READCHAR).  Report at most once per boot so a
+     * burst of drops cannot flood the serial log (Decision-013). */
+    static int drop_reported;
+    if (!drop_reported && kbd_drop_count) {
+        drop_reported = 1;
+        serial_write_string("[kbd] dropped=");
+        serial_write_hex(kbd_drop_count);
+        serial_write_string("\n");
+    }
+#endif
     if (kbd_head == kbd_tail) return -1;
     uint8_t c = kbd_ring[kbd_tail];
     kbd_tail = (kbd_tail + 1) % KBD_RING_SIZE;
