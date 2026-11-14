@@ -1232,7 +1232,7 @@ QEMU monitor 显示 EIP 落在 `coalesce_backward()` 循环，根因是阶段 3/
 与“页首必为块头”假设冲突，属堆缺陷而非键盘缺陷。修复见 Decision-014 与
 `docs/milestone-review-phase13-19.md` 的教训条目——**症状在 IRQ1 不等于根因在 IRQ1**。
 
-## 阶段 20：按键事件接口与文本框控件（进行中）
+## 阶段 20：按键事件接口与文本框控件（已完成）
 
 ### 提交 0–2（已合入）
 
@@ -1257,7 +1257,7 @@ QEMU monitor 显示 EIP 落在 `coalesce_backward()` 循环，根因是阶段 3/
 | V1–V6 / V5 | V1=7735, V2=7747, V3=7992, V4=7735, V6=7995；V5 prompts=61/available=20/help_lines=20/ls_listing=23/dropped=0，与提交 2 一致 |
 | DEV 焦点自检 | PASS（焦点字符不进 shell 环；关窗后焦点 NULL；输入回 shell） |
 | T7 突发 | 注入 64 事件，丢弃 1（63 槽可用），drained 63；DEV 只报一行 |
-| T8 | 不让出任务 + 18.7 char/s × 200：shell_readchars=200，输入窗口内 event_drops=0、ascii_drops=0，无挂起 |
+| T8 | 不让出任务 + 18.7 char/s × 200：shell_readchars=200，输入窗口内 event_drops=0、ascii_drops=0，无挂起；实测任务集 K≈6，最坏 idle 间隔约 6×54.9≈330 ms（详见设计文档 3.5 节） |
 | IRQ 审查 | 仅 `inb(0x60)` + `key_ring_put`；无 outb/serial/kmalloc/draw |
 | release 字符串 | 不含 `[kbd] ev/events=/dropped=`、`Phase 20 [dev]`、`[t8]` |
 
@@ -1309,8 +1309,9 @@ T1（文本框基础输入）的模型层行为已由本提交覆盖；控件绘
       `WM: keyboard focus cleared (window removed)`
 - [x] 演示窗口 `app/textbox_demo.*` 在 release 中可见（(60,400) 360×90）
 - [x] DEV 诊断：每次聚焦会话前 16 个事件打印 `[tb] N buf/len/caret/scroll`，
-      之后最多 16 条滚动变化行，满缓冲一条 `[tb] full … drops=`；
-      `textbox_diag_reset()` 在点击聚焦时重置预算；release 无任何 `[tb]` 字符串
+      之后最多 16 条滚动变化行、最多 64 条满缓冲丢字符变化行，满缓冲一条
+      `[tb] full … drops=`；`textbox_diag_reset()` 在点击聚焦时重置预算；
+      release 无任何 `[tb]` 字符串
 
 ### 验证结果（提交 5）
 
@@ -1330,3 +1331,32 @@ T1（文本框基础输入）的模型层行为已由本提交覆盖；控件绘
 
 无头环境无法确认、需本地 VNC 人工确认：光标竖线的观感与闪烁（当前为静态线）、
 聚焦边框换色的视觉对比、长文本滚动时的重绘流畅度、关闭窗口后的桌面重绘是否有残影。
+
+### 满缓冲丢弃计数确认与诊断修复（2026-11-15，独立提交 `b7ebe1b`）
+
+- 背景：128 字符满缓冲后继续输入 20 个字符，要求从 `[tb]` 日志读出
+  `full_drops` 终值（预期 20）。
+- 现象：提交 5 的诊断只在 `len == 128` 时打印一次
+  `[tb] full … drops=0x00000000`（填满瞬间 drops 仍为 0），此后被拒绝的
+  插入没有任何日志，终值不可见。
+- 判定：**不是计数路径未触发**。`insert_char()` 在每次拒绝时执行
+  `full_drops++`；宿主黄金向量扩展为“128 + 20 字符”，断言
+  `full_drops == 20` 并通过。问题是日志时机。
+- 修复：DEV 下每次 `full_drops` 变化打印一条有界
+  `[tb] drop n=… caret=… scroll=… len=… drops=…`（每次聚焦会话上限 64 条，
+  随 `textbox_diag_reset()` 重置），release 仍不含任何 `[tb]` 字符串。
+- 实测（DEV+T8）：键入 128 个 `x` + 20 个 `y`，最后一行
+  `[tb] drop n=0x00000014 caret=0x00000080 scroll=0x00000058
+  len=0x00000080 drops=0x00000014`，即终值 20；caret/scroll/len 保持
+  128/88/128，无越界或崩溃。
+
+### 阶段 20 提交总览
+
+| 提交 | 内容 | 关键验证 |
+|------|------|----------|
+| 0–2 | `keyboard_core` 纯逻辑、事件环、扩展键映射、DEV 事件 trace | 宿主 fuzz/差分/黄金；T7 突发 64→丢 1、drain 63 |
+| 3 | WM 焦点与 idle 路由；IRQ1 只入事件环 | 焦点自检 PASS；T8 K≈6、最坏 ~330 ms、200 字符 0 丢 |
+| 4 | 文本框纯模型（128 字节，编辑键，Enter no-op） | 13 golden + 32×10,000 差分 + ASan/UBSan |
+| 4b | HID/修饰位单一来源；Decision-016 补 Enter 语义 | `make test` 全 PASS |
+| 5 | 控件绘制、焦点接入、演示窗口、DEV 快照 | T1 快照/像素/焦点隔离/滚动/满缓冲；V1–V6 |
+| 修复 | DEV 满缓冲丢弃变化日志 + 黄金向量 20 drops | 终值 `drops=0x14` 与宿主断言一致 |

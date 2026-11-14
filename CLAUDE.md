@@ -6,7 +6,7 @@
 
 ## 项目背景
 
-Kumo OS 是一个从零开发的独立操作系统，用 C 语言编写，目标是"可启动、可交互、可扩展"。目前已走完核心内核（阶段 0-8）和 GUI 子系统主线（阶段 9-17），并完成阶段 18（Damage Tracking）与阶段 19（PS/2 键盘驱动），下一步是阶段 20：文本框控件。
+Kumo OS 是一个从零开发的独立操作系统，用 C 语言编写，目标是"可启动、可交互、可扩展"。目前已走完核心内核（阶段 0-8）和 GUI 子系统主线（阶段 9-20），包括阶段 18（Damage Tracking）、阶段 19（PS/2 键盘驱动）与阶段 20（文本框控件 + 键盘焦点路由）。下一阶段方向以 `docs/PROGRESS.md` 和路线图文档为准。
 
 开发者具备较强工程能力（HarmonyOS/ArkTS、ML 训练、游戏开发背景）但底层系统知识（分页、中断、ABI 等）处于学习积累阶段。**Claude Code 在本项目中的角色：结对写代码 + 讲原理，不是黑箱代码生成器。**
 
@@ -61,10 +61,12 @@ kernel/     内核核心：main.c、syscall 分发、初始化流程
 mm/         内存管理：PMM（位图）、内核堆（kmalloc/kfree）
 sched/      调度器：TCB、task_create、switch_to、抢占式调度
 fs/         文件系统：VFS 抽象层 + RamFS 实现 + ELF32 加载器
-drivers/    设备驱动：serial、mouse（PS/2 IRQ12）、keyboard（PS/2 IRQ1）
+drivers/    设备驱动：serial、mouse（PS/2 IRQ12）、keyboard（PS/2 IRQ1 事件环）、
+            keyboard_core（可宿主测试的扫描码/HID 纯逻辑）
 gfx/        2D 绘图：primitives（put_pixel/draw_line/draw_rect/fill_rect）、位图字体
-wm/         窗口管理器：window、wm（Z 序管理）、button 控件
-app/        图形应用：计算器
+wm/         窗口管理器：window、wm（Z 序 + 键盘焦点路由）、button、textbox
+            （控件绘制）、textbox_model（可宿主测试的编辑模型）
+app/        图形应用：计算器、文本框演示窗口
 user/       用户态程序源码（NASM PIC）
 tools/      构建脚本、镜像打包脚本
 docs/       设计文档、阶段笔记（PROGRESS.md、decisions.md、phase-notes.md）
