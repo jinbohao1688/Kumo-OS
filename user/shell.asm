@@ -4,7 +4,7 @@
 ; Syscalls used:
 ;   1  PRINT        — debug print (char value)
 ;   2  YIELD        — yield CPU
-;   7  READCHAR     — non-blocking serial read
+;   7  READCHAR     — non-blocking keyboard read (IRQ1 ring buffer)
 ;   8  READDIR      — readdir(path, index, name_buf)
 ;   9  RUN          — run(name) launch registered test
 ;  10  WRITECONSOLE — raw serial output (buf, len)

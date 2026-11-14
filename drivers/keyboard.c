@@ -62,8 +62,10 @@ int keyboard_poll_char(void)
     return (int)c;
 }
 
-/* ── Scancode → ASCII (Set 1, untranslated by hardware to Set 1) ──
- * Index 0..127.  Entry 0 = "no mapping". */
+/* ── Scancode → ASCII (Set 1) ──
+ * The 8042 is left at its BIOS default with translation enabled, so the
+ * Set 2 codes a keyboard sends arrive at port 0x60 already converted to
+ * Set 1.  Index 0..127.  Entry 0 = "no mapping". */
 static const uint8_t scancode_ascii[128] = {
     0,   27,  '1', '2', '3', '4', '5', '6', '7', '8', '9', '0',
     '-', '=', '\b','\t','q', 'w', 'e', 'r', 't', 'y', 'u', 'i',
