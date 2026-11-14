@@ -8,10 +8,14 @@
 
 #ifdef KUMO_DEV_BUILD
 /* Bounded diagnostics (Decision-013): 16 per-event snapshots, 16 scroll
- * change lines and one full-buffer line per focus session. */
+ * change lines, up to 64 full-buffer drop lines and one full-buffer line
+ * per focus session.  The drop lines exist because the one-shot full line
+ * fires at the fill instant, when full_drops is still zero. */
 static uint32_t g_tb_diag_lines;
 static uint32_t g_tb_scroll_lines;
 static uint16_t g_tb_scroll_last;
+static uint32_t g_tb_drop_lines;
+static uint32_t g_tb_drops_last;
 static int      g_tb_full_reported;
 
 void textbox_diag_reset(void)
@@ -19,6 +23,8 @@ void textbox_diag_reset(void)
     g_tb_diag_lines = 0;
     g_tb_scroll_lines = 0;
     g_tb_scroll_last = 0;
+    g_tb_drop_lines = 0;
+    g_tb_drops_last = 0;
     g_tb_full_reported = 0;
 }
 #endif
@@ -79,6 +85,22 @@ static void textbox_on_key(key_focus_t *self, const key_event_t *ev)
         serial_write_hex(tb->model.scroll);
         serial_write_string(" len=");
         serial_write_hex(tb->model.len);
+        serial_write_string("\n");
+    }
+
+    if (tb->model.full_drops != g_tb_drops_last && g_tb_drop_lines < 64) {
+        g_tb_drop_lines++;
+        g_tb_drops_last = tb->model.full_drops;
+        serial_write_string("[tb] drop n=");
+        serial_write_hex(g_tb_drop_lines);
+        serial_write_string(" caret=");
+        serial_write_hex(tb->model.caret);
+        serial_write_string(" scroll=");
+        serial_write_hex(tb->model.scroll);
+        serial_write_string(" len=");
+        serial_write_hex(tb->model.len);
+        serial_write_string(" drops=");
+        serial_write_hex(tb->model.full_drops);
         serial_write_string("\n");
     }
 

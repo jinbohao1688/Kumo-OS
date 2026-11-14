@@ -179,6 +179,17 @@ static void test_full_buffer(void)
           "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           TEXTBOX_MODEL_CAPACITY, TEXTBOX_MODEL_CAPACITY,
           TEXTBOX_MODEL_CAPACITY, 1, __LINE__);
+
+    /* Every rejected insert counts: 20 extra chars -> full_drops == 20. */
+    for (int i = 0; i < 19; i++)
+        ev(&tb, U_B, 'b', 1, 0);
+    check(&tb,
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          TEXTBOX_MODEL_CAPACITY, TEXTBOX_MODEL_CAPACITY,
+          TEXTBOX_MODEL_CAPACITY, 20, __LINE__);
 }
 
 static void test_enter_no_op(void)
