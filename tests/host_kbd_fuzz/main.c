@@ -55,9 +55,10 @@ static void fail(const char *prop, uint32_t seed, uint32_t index,
 static void run_feed(uint32_t seed, uint32_t index, uint8_t sc,
                      int check_shift, kbd_core_out_t *out)
 {
-    uint8_t ref_char = 0;
-    uint8_t *rp = &ref_char;
+    uint8_t ref_ascii = 0;
+    ref_event_t rev;
     int ref_count;
+    int ref_ascii_count;
     uint32_t before = kbd_core_mods();
     uint32_t steps_before = kbd_core_steps();
 
@@ -97,12 +98,30 @@ static void run_feed(uint32_t seed, uint32_t index, uint8_t sc,
             fail("shift-changed-by-non-shift", seed, index, sc, sc, 0);
     }
 
-    ref_count = ref_model_feed(&ref, sc, rp);
-    if (out->ascii_count != ref_count)
-        fail("diff-count", seed, index, sc,
-             (unsigned)out->ascii_count, (unsigned)ref_count);
-    if (out->ascii_count && out->ascii[0] != ref_char)
-        fail("diff-ascii", seed, index, sc, out->ascii[0], ref_char);
+    ref_count = ref_model_feed(&ref, sc, &ref_ascii, &rev);
+    ref_ascii_count = ref_ascii ? 1 : 0;
+    if (out->ascii_count != ref_ascii_count)
+        fail("diff-ascii-count", seed, index, sc,
+             (unsigned)out->ascii_count, (unsigned)ref_ascii_count);
+    if (ref_ascii_count && out->ascii[0] != ref_ascii)
+        fail("diff-ascii", seed, index, sc, out->ascii[0], ref_ascii);
+    if (out->event_count != ref_count)
+        fail("diff-event-count", seed, index, sc,
+             (unsigned)out->event_count, (unsigned)ref_count);
+    if (ref_count) {
+        const key_event_t *got = &out->events[0];
+        if (got->usage != rev.usage)
+            fail("diff-event-usage", seed, index, sc, got->usage, rev.usage);
+        if (got->ascii != rev.ascii)
+            fail("diff-event-ascii", seed, index, sc, got->ascii, rev.ascii);
+        if (got->flags != rev.flags)
+            fail("diff-event-flags", seed, index, sc, got->flags, rev.flags);
+        if (got->mods != rev.mods)
+            fail("diff-event-mods", seed, index, sc, got->mods, rev.mods);
+        if (got->pressed != rev.pressed)
+            fail("diff-event-pressed", seed, index, sc,
+                 got->pressed, rev.pressed);
+    }
     if (kbd_core_mods() != ref.mods)
         fail("diff-mods", seed, index, sc, kbd_core_mods(), ref.mods);
     if (kbd_core_state() != (uint8_t)ref.state)
@@ -175,8 +194,10 @@ int main(void)
            "properties=steps-per-byte,out-bounds,out-zero,event-bounds,"
            "event-usage-zero,event-pressed,event-flags,event-ascii-flag,"
            "event-mods,shift-changed-by-non-shift,resync-state,"
-           "resync-output,resync-letter,resync-event,diff-count,"
-           "diff-ascii,diff-mods,diff-state\n",
+           "resync-output,resync-letter,resync-event,diff-ascii-count,"
+           "diff-ascii,diff-event-count,diff-event-usage,diff-event-ascii,"
+           "diff-event-flags,diff-event-mods,diff-event-pressed,"
+           "diff-mods,diff-state\n",
            SEED_COUNT, total_bytes, total_emitted, total_checkpoints);
     return 0;
 }

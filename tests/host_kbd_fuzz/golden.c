@@ -89,13 +89,23 @@ static void brk(uint8_t sc, uint16_t usage, int line)
 #define MAKE(sc, u, ch)    make((sc), (u), (uint8_t)(ch), __LINE__)
 #define BREAK(sc, u)       brk((sc), (u), __LINE__)
 
+#define EXT_MAKE(code, u, ch) \
+    do { none(0xE0, __LINE__); make((code), (u), (uint8_t)(ch), __LINE__); } \
+    while (0)
+#define EXT_BREAK(code, u) \
+    do { none(0xE0, __LINE__); brk((uint8_t)((code) | 0x80), (u), __LINE__); } \
+    while (0)
+
 /* Print Screen make = E0 2A E0 37; break = E0 B7 E0 AA.  The fake shifts
- * must neither change modifiers nor emit ASCII or events. */
+ * must neither change modifiers nor emit anything; the real bytes emit
+ * usage 0x46 press/release. */
 static void case_print_screen(void)
 {
     kbd_core_reset();
-    N(0xE0); N(0x2A); N(0xE0); N(0x37);
-    N(0xE0); N(0xB7); N(0xE0); N(0xAA);
+    N(0xE0); N(0x2A);
+    EXT_MAKE(0x37, 0x46, 0);
+    EXT_BREAK(0x37, 0x46);
+    N(0xE0); N(0xAA);
     EXPECT_NO_MODS();
     EXPECT_NORMAL();
 }
@@ -109,21 +119,95 @@ static void case_pause(void)
     EXPECT_NORMAL();
 }
 
-/* Keypad Enter must not submit a shell line and emits no event (the E0
- * mapping table is not extended in this commit). */
+/* Keypad Enter must not submit a shell line; it emits usage 0x58 only. */
 static void case_keypad_enter(void)
 {
     kbd_core_reset();
-    N(0xE0); N(0x1C);
+    EXT_MAKE(0x1C, 0x58, 0);
+    EXT_BREAK(0x1C, 0x58);
     EXPECT_NO_MODS();
     EXPECT_NORMAL();
 }
 
-/* Fake Shift followed by Up: no modifier effect, no character, no event. */
+/* Fake Shift then Up: no modifier, but Up itself emits usage 0x52. */
 static void case_fake_shift_then_up(void)
 {
     kbd_core_reset();
-    N(0xE0); N(0x2A); N(0xE0); N(0x48);
+    N(0xE0); N(0x2A);
+    EXT_MAKE(0x48, 0x52, 0);
+    EXT_BREAK(0x48, 0x52);
+    EXPECT_NO_MODS();
+    EXPECT_NORMAL();
+}
+
+/* All extended keys from the design table, literal HID usages. */
+static void case_extended_keys(void)
+{
+    kbd_core_reset();
+
+    EXT_MAKE(0x48, 0x52, 0); EXT_BREAK(0x48, 0x52);   /* Up */
+    EXT_MAKE(0x50, 0x51, 0); EXT_BREAK(0x50, 0x51);   /* Down */
+    EXT_MAKE(0x4B, 0x50, 0); EXT_BREAK(0x4B, 0x50);   /* Left */
+    EXT_MAKE(0x4D, 0x4F, 0); EXT_BREAK(0x4D, 0x4F);   /* Right */
+    EXT_MAKE(0x47, 0x4A, 0); EXT_BREAK(0x47, 0x4A);   /* Home */
+    EXT_MAKE(0x4F, 0x4D, 0); EXT_BREAK(0x4F, 0x4D);   /* End */
+    EXT_MAKE(0x49, 0x4B, 0); EXT_BREAK(0x49, 0x4B);   /* Page Up */
+    EXT_MAKE(0x51, 0x4E, 0); EXT_BREAK(0x51, 0x4E);   /* Page Down */
+    EXT_MAKE(0x52, 0x49, 0); EXT_BREAK(0x52, 0x49);   /* Insert */
+    EXT_MAKE(0x53, 0x4C, 0); EXT_BREAK(0x53, 0x4C);   /* Delete */
+    EXT_MAKE(0x5B, 0xE3, 0); EXT_BREAK(0x5B, 0xE3);   /* left GUI */
+    EXT_MAKE(0x5C, 0xE7, 0); EXT_BREAK(0x5C, 0xE7);   /* right GUI */
+    EXT_MAKE(0x5D, 0x65, 0); EXT_BREAK(0x5D, 0x65);   /* Menu */
+
+    EXT_MAKE(0x35, 0x54, '/'); EXT_BREAK(0x35, 0x54);  /* keypad / */
+
+    EXT_MAKE(0x1D, 0xE4, 0);
+    EXPECT_MODS(KBD_MOD_RCTRL);
+    EXT_BREAK(0x1D, 0xE4);
+    EXPECT_NO_MODS();
+
+    EXT_MAKE(0x38, 0xE6, 0);
+    EXPECT_MODS(KBD_MOD_RALT);
+    EXT_BREAK(0x38, 0xE6);
+    EXPECT_NO_MODS();
+
+    EXPECT_NORMAL();
+}
+
+/* A repeated 0xE0 leaves the parser in KBD_E0; the next byte is still
+ * treated as extended. */
+static void case_double_e0(void)
+{
+    kbd_core_reset();
+    N(0xE0); N(0xE0);
+    if (kbd_core_state() != KBD_E0)
+        fail_at("state", __LINE__, kbd_core_state(), KBD_E0);
+    MAKE(0x48, 0x52, 0);
+    EXT_BREAK(0x48, 0x52);
+    EXPECT_NO_MODS();
+    EXPECT_NORMAL();
+}
+
+/* Unknown extended byte is swallowed and returns to NORMAL. */
+static void case_unknown_e0(void)
+{
+    kbd_core_reset();
+    N(0xE0); N(0x30);
+    EXPECT_NO_MODS();
+    EXPECT_NORMAL();
+    MAKE(0x1E, 0x04, 'a');
+    BREAK(0x9E, 0x04);
+}
+
+/* Typematic resends produce repeated make events (and repeated ASCII);
+ * phase 20 does not suppress hardware repeat. */
+static void case_repeated_make(void)
+{
+    kbd_core_reset();
+    MAKE(0x1E, 0x04, 'a');
+    MAKE(0x1E, 0x04, 'a');
+    MAKE(0x1E, 0x04, 'a');
+    BREAK(0x9E, 0x04);
     EXPECT_NO_MODS();
     EXPECT_NORMAL();
 }
@@ -217,9 +301,13 @@ void run_golden_tests(void)
     case_pause();
     case_keypad_enter();
     case_fake_shift_then_up();
+    case_extended_keys();
+    case_double_e0();
+    case_unknown_e0();
+    case_repeated_make();
     case_shift_cross_lr();
     case_shift_cross_rl();
     case_caps();
     case_caps_typematic();
-    printf("GOLDEN PASS cases=8\n");
+    printf("GOLDEN PASS cases=12\n");
 }

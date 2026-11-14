@@ -101,6 +101,26 @@ void keyboard_pump_events(void)
         __asm__ volatile("" ::: "memory");   /* payload before tail */
         key_tail = (key_tail + 1) & (KEY_RING_SIZE - 1);
         key_consumed++;
+
+#ifdef KUMO_DEV_BUILD
+        /* Bounded trace: first 16 events only, printed from the idle pump,
+         * never from IRQ1 (Decision-013).  Absent from release builds. */
+        static int traced;
+        if (traced < 16) {
+            traced++;
+            serial_write_string("[kbd] ev u=");
+            serial_write_hex(ev.usage);
+            serial_write_string(" p=");
+            serial_write_hex(ev.pressed);
+            serial_write_string(" m=");
+            serial_write_hex(ev.mods);
+            serial_write_string(" f=");
+            serial_write_hex(ev.flags);
+            serial_write_string(" a=");
+            serial_write_hex(ev.ascii);
+            serial_write_string("\n");
+        }
+#endif
         (void)ev;
     }
 

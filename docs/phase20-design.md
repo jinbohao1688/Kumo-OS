@@ -530,7 +530,7 @@ make -C tests/host_kbd_fuzz run
 |---|------|------|------|
 | 1 | `keyboard: 抽出纯核并定义按键事件` | `keyboard_core.h/.c`、`key_event_t`、主表 usage 映射、静态断言；驱动改为调用 core，行为不变 | V1–V6、V5 |
 | 2 | `keyboard: 扩展方向键/编辑键与 Ctrl/Alt` | E0 扩展表、修饰位图扩 8 位、事件产出 | T2/T5 定向 + V5 |
-| 3 | `keyboard: 事件环与 idle 消费者` | 64 槽 SPSC 环、SPSC 规则/屏障、idle 泵、READCHAR 路由、丢弃计数 | T1/T3/T6/T7 |
+| 3 | `keyboard: 事件环与 idle 消费者` | 64 槽 SPSC 环、SPSC 规则/屏障、idle 泵、READCHAR 路由、丢弃计数 | T1/T3/T6/T7/T8 |
 | 4 | `wm: 键盘焦点所有权与窗口销毁清理` | `wm_set_focus/get_focus/clear_focus_for`、移除窗口清焦点、短临界区 | T4 + DEV 自检 |
 | 5 | `wm: 文本框控件模型与渲染` | `textbox.h/.c`、点击聚焦路由、编辑键行为 | T1/T2 |
 | 6 | `tests: 宿主机键盘模糊测试与参考模型` | `tests/host_kbd_fuzz`、属性 1–3、差分 | 模糊测试全部通过 |

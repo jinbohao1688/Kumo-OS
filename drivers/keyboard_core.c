@@ -54,6 +54,30 @@ static const uint16_t scancode_usage[128] = {
     [0x39] = 0x2C, [0x3A] = 0x39,
 };
 
+/* ── Extended (0xE0) scancode → HID usage ──
+ * Fake shifts (0x2A/0x36) are handled before this table; unknown codes
+ * return 0 and are swallowed. */
+static const uint16_t ext_usage[128] = {
+    [0x1C] = 0x58,   /* keypad Enter */
+    [0x1D] = 0xE4,   /* right Ctrl */
+    [0x35] = 0x54,   /* keypad / */
+    [0x37] = 0x46,   /* Print Screen */
+    [0x38] = 0xE6,   /* right Alt */
+    [0x47] = 0x4A,   /* Home */
+    [0x48] = 0x52,   /* Up */
+    [0x49] = 0x4B,   /* Page Up */
+    [0x4B] = 0x50,   /* Left */
+    [0x4D] = 0x4F,   /* Right */
+    [0x4F] = 0x4D,   /* End */
+    [0x50] = 0x51,   /* Down */
+    [0x51] = 0x4E,   /* Page Down */
+    [0x52] = 0x49,   /* Insert */
+    [0x53] = 0x4C,   /* Delete */
+    [0x5B] = 0xE3,   /* left GUI */
+    [0x5C] = 0xE7,   /* right GUI */
+    [0x5D] = 0x65,   /* Menu */
+};
+
 static uint32_t mod_state;
 static uint8_t  parser_state;
 static uint32_t step_count;
@@ -178,14 +202,40 @@ void kbd_core_feed(uint8_t sc, kbd_core_out_t *out)
         if (sc == 0xFA || sc == 0xFE) return;
 
         switch (parser_state) {
-        case KBD_E0:
+        case KBD_E0: {
+            uint8_t code;
+            uint8_t pressed;
+            uint16_t usage;
+            uint8_t ascii = 0;
+
             parser_state = KBD_NORMAL;
             if (sc == 0xE0) { parser_state = KBD_E0; return; }    /* restarts prefix */
             if (sc == 0xE1) { parser_state = KBD_E1_1D; return; }
-            if (sc == 0x35) { emit_char(out, '/'); return; }      /* keypad / */
-            /* Fake shift, keypad Enter, arrows and every other extended
-             * key: no character, no modifier change. */
+
+            code = sc & 0x7F;
+            pressed = (sc & 0x80) ? 0 : 1;
+
+            /* Fake Shift from Print/Pause sequences: no event, no mods. */
+            if (code == 0x2A || code == 0x36) return;
+
+            if (code == 0x1D) {
+                if (pressed) mod_state |= KBD_MOD_RCTRL;
+                else         mod_state &= ~KBD_MOD_RCTRL;
+            } else if (code == 0x38) {
+                if (pressed) mod_state |= KBD_MOD_RALT;
+                else         mod_state &= ~KBD_MOD_RALT;
+            }
+
+            usage = ext_usage[code];
+            if (usage == 0) return;   /* unknown extended code: swallow */
+
+            if (code == 0x35 && pressed) {   /* keypad / still feeds ASCII */
+                ascii = '/';
+                emit_char(out, ascii);
+            }
+            emit_event(out, usage, ascii, pressed);
             return;
+        }
 
         case KBD_E1_1D:
             if (sc == 0x1D) { parser_state = KBD_E1_45; return; }
