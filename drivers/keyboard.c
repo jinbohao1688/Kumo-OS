@@ -77,8 +77,18 @@ static const uint8_t scancode_ascii_shift[128] = {
     0,   0,   0,   0,   0,   0,   0,   0,
 };
 
-/* ── Modifier state ── */
-static int shift_pressed;
+/* ── Modifier state ──
+ * One bit per physical key so the two shifts are independent: releasing
+ * one while the other is held leaves Shift active. */
+#define MOD_LSHIFT (1u << 0)
+#define MOD_RSHIFT (1u << 1)
+
+static uint32_t mod_state;
+
+static inline int shift_down(void)
+{
+    return (mod_state & (MOD_LSHIFT | MOD_RSHIFT)) != 0;
+}
 
 void keyboard_handle_interrupt(void)
 {
@@ -92,18 +102,16 @@ void keyboard_handle_interrupt(void)
     /* Break code: high bit set.  Only track shift release. */
     if (sc & 0x80) {
         uint8_t make = sc & 0x7F;
-        if (make == 0x2A || make == 0x36)
-            shift_pressed = 0;
+        if (make == 0x2A)      mod_state &= ~MOD_LSHIFT;
+        else if (make == 0x36) mod_state &= ~MOD_RSHIFT;
         return;
     }
 
     /* Make codes */
-    if (sc == 0x2A || sc == 0x36) {   /* left/right shift */
-        shift_pressed = 1;
-        return;
-    }
+    if (sc == 0x2A) { mod_state |= MOD_LSHIFT; return; }
+    if (sc == 0x36) { mod_state |= MOD_RSHIFT; return; }
 
-    uint8_t ascii = shift_pressed ? scancode_ascii_shift[sc] : scancode_ascii[sc];
+    uint8_t ascii = shift_down() ? scancode_ascii_shift[sc] : scancode_ascii[sc];
     if (ascii != 0)
         kbd_ring_put(ascii);
 }
