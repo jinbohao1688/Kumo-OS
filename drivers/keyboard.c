@@ -80,14 +80,24 @@ static const uint8_t scancode_ascii_shift[128] = {
 /* ── Modifier state ──
  * One bit per physical key so the two shifts are independent: releasing
  * one while the other is held leaves Shift active. */
-#define MOD_LSHIFT (1u << 0)
-#define MOD_RSHIFT (1u << 1)
+#define MOD_LSHIFT    (1u << 0)
+#define MOD_RSHIFT    (1u << 1)
+#define MOD_CAPS_LOCK (1u << 2)   /* toggled state */
+#define MOD_CAPS_DOWN (1u << 3)   /* Caps key physically held */
 
 static uint32_t mod_state;
 
 static inline int shift_down(void)
 {
     return (mod_state & (MOD_LSHIFT | MOD_RSHIFT)) != 0;
+}
+
+/* Caps Lock only affects letter keys; digits and punctuation follow Shift. */
+static int sc_is_letter(uint8_t sc)
+{
+    return (sc >= 0x10 && sc <= 0x19) ||
+           (sc >= 0x1E && sc <= 0x26) ||
+           (sc >= 0x2C && sc <= 0x32);
 }
 
 void keyboard_handle_interrupt(void)
@@ -99,19 +109,31 @@ void keyboard_handle_interrupt(void)
 
     if (sc == 0xE0) return;   /* extended prefix — ignore (arrows/etc. not needed) */
 
-    /* Break code: high bit set.  Only track shift release. */
+    /* Break code: high bit set.  Only track modifier release. */
     if (sc & 0x80) {
         uint8_t make = sc & 0x7F;
         if (make == 0x2A)      mod_state &= ~MOD_LSHIFT;
         else if (make == 0x36) mod_state &= ~MOD_RSHIFT;
+        else if (make == 0x3A) mod_state &= ~MOD_CAPS_DOWN;
         return;
     }
 
     /* Make codes */
     if (sc == 0x2A) { mod_state |= MOD_LSHIFT; return; }
     if (sc == 0x36) { mod_state |= MOD_RSHIFT; return; }
+    if (sc == 0x3A) {
+        /* Typematic resends make codes; toggle only once per press, gated
+         * by the break code clearing MOD_CAPS_DOWN. */
+        if (!(mod_state & MOD_CAPS_DOWN))
+            mod_state ^= MOD_CAPS_LOCK;
+        mod_state |= MOD_CAPS_DOWN;
+        return;
+    }
 
-    uint8_t ascii = shift_down() ? scancode_ascii_shift[sc] : scancode_ascii[sc];
+    int shifted = shift_down();
+    if (sc_is_letter(sc))
+        shifted ^= (mod_state & MOD_CAPS_LOCK) != 0;
+    uint8_t ascii = shifted ? scancode_ascii_shift[sc] : scancode_ascii[sc];
     if (ascii != 0)
         kbd_ring_put(ascii);
 }
