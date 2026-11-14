@@ -39,4 +39,9 @@ void kbd_core_feed(uint8_t sc, kbd_core_out_t *out);
 uint32_t kbd_core_mods(void);
 uint8_t kbd_core_state(void);
 
+/* Total state-machine passes since kbd_core_reset().  One fed byte uses
+ * 1..2 passes (the second only when an E1 mismatch redispatches it), so
+ * host tests can assert bounded work per byte.  Plain counter: no I/O. */
+uint32_t kbd_core_steps(void);
+
 #endif

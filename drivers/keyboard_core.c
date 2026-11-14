@@ -34,6 +34,7 @@ static const uint8_t scancode_ascii_shift[128] = {
 
 static uint32_t mod_state;
 static uint8_t  parser_state;
+static uint32_t step_count;
 
 static inline int shift_down(void)
 {
@@ -85,6 +86,7 @@ void kbd_core_reset(void)
 {
     mod_state = 0;
     parser_state = KBD_NORMAL;
+    step_count = 0;
 }
 
 void kbd_core_feed(uint8_t sc, kbd_core_out_t *out)
@@ -95,6 +97,7 @@ void kbd_core_feed(uint8_t sc, kbd_core_out_t *out)
 
     while (redispatch) {
         redispatch = 0;
+        step_count++;
 
         /* Controller replies can appear in any state. */
         if (sc == 0xFA || sc == 0xFE) return;
@@ -154,4 +157,9 @@ uint32_t kbd_core_mods(void)
 uint8_t kbd_core_state(void)
 {
     return parser_state;
+}
+
+uint32_t kbd_core_steps(void)
+{
+    return step_count;
 }

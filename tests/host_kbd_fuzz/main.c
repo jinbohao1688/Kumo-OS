@@ -7,6 +7,7 @@
  *   3. At checkpoints, a garbage stream is resynced by 0x00 (any state →
  *      NORMAL, no output), then 0x1E must emit exactly 'a'/'A' as the
  *      current modifiers dictate.
+ *   4. Every fed byte costs at most 2 state-machine passes (kbd_core_steps).
  * Every byte is also compared against an independent reference model
  * (ASCII, modifier bits and parser state). */
 
@@ -15,6 +16,7 @@
 #include <stdlib.h>
 
 #include "keyboard_core.h"
+#include "golden.h"
 #include "ref_model.h"
 
 #define SEED_COUNT 4
@@ -57,8 +59,14 @@ static void run_feed(uint32_t seed, uint32_t index, uint8_t sc,
     uint8_t *rp = &ref_char;
     int ref_count;
     uint32_t before = kbd_core_mods();
+    uint32_t steps_before = kbd_core_steps();
 
     kbd_core_feed(sc, out);
+
+    if (kbd_core_steps() - steps_before < 1 ||
+        kbd_core_steps() - steps_before > 2)
+        fail("steps-per-byte", seed, index, sc,
+             kbd_core_steps() - steps_before, 2);
 
     if (out->count < 0 || out->count > KBD_OUT_MAX)
         fail("out-bounds", seed, index, sc, (unsigned)out->count, KBD_OUT_MAX);
@@ -87,6 +95,8 @@ int main(void)
 {
     unsigned total_emitted = 0, total_checkpoints = 0;
     unsigned long long total_bytes = 0;
+
+    run_golden_tests();
 
     for (int s = 0; s < SEED_COUNT; s++) {
         uint32_t seed = seeds[s];
@@ -138,9 +148,9 @@ int main(void)
     }
 
     printf("PASS seeds=%d bytes=%llu emitted=%u checkpoints=%u "
-           "properties=out-bounds,out-zero,shift-changed-by-non-shift,"
-           "resync-state,resync-output,resync-letter,diff-count,diff-ascii,"
-           "diff-mods,diff-state\n",
+           "properties=steps-per-byte,out-bounds,out-zero,"
+           "shift-changed-by-non-shift,resync-state,resync-output,"
+           "resync-letter,diff-count,diff-ascii,diff-mods,diff-state\n",
            SEED_COUNT, total_bytes, total_emitted, total_checkpoints);
     return 0;
 }

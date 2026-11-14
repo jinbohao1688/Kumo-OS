@@ -30,7 +30,7 @@ OBJS        := $(ASM_OBJS) $(C_OBJS)
 
 # ── Top-level targets ──
 
-.PHONY: all run run-vnc clean
+.PHONY: all run run-vnc clean test
 
 all: $(ISO_OUT)
 
@@ -45,6 +45,10 @@ run-vnc-mon: all
 
 clean:
 	rm -rf $(BUILD_DIR)
+
+# Host-side keyboard core tests (fuzz + differential + golden + sanitizers).
+test:
+	$(MAKE) -C tests/host_kbd_fuzz test
 
 # ── ISO ──
 

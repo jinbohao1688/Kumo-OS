@@ -1,1 +1,2 @@
 host_kbd_fuzz
+host_kbd_fuzz_asan
