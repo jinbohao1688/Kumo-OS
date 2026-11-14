@@ -18,6 +18,20 @@
 #define KBD_MOD_LALT      (1u << 6)
 #define KBD_MOD_RALT      (1u << 7)
 
+/* USB HID Usage Page 0x07 IDs used by GUI key consumers.  Declared here so
+ * the driver tables, wm/textbox_model.c and the host tests share one
+ * definition instead of mirroring numeric literals. */
+#define KBD_USAGE_ENTER     0x28
+#define KBD_USAGE_BACKSPACE 0x2A
+#define KBD_USAGE_TAB       0x2B
+#define KBD_USAGE_HOME      0x4A
+#define KBD_USAGE_DELETE    0x4C
+#define KBD_USAGE_END       0x4D
+#define KBD_USAGE_RIGHT     0x4F
+#define KBD_USAGE_LEFT      0x50
+#define KBD_USAGE_DOWN      0x51
+#define KBD_USAGE_UP        0x52
+
 #define KBD_OUT_MAX         1   /* ASCII channel: at most one char/byte */
 #define KBD_OUT_MAX_EVENTS  1   /* key events: at most one event/byte */
 

@@ -3,20 +3,13 @@
 
 #include <stdint.h>
 
-/* Pure textbox editing model.  No kernel headers, no I/O, no drawing:
- * the kernel and the host tests compile the same wm/textbox_model.c. */
+#include "../drivers/keyboard_core.h"
+
+/* Pure textbox editing model.  No I/O, no drawing, no kernel services:
+ * keyboard_core.h is the only dependency and it is host-buildable, so the
+ * kernel and the host tests compile the same wm/textbox_model.c. */
 
 #define TEXTBOX_MODEL_CAPACITY 128
-
-/* Modifier bits as delivered in the keyboard event ABI.  These mirror
- * KBD_MOD_* in drivers/keyboard_core.h; the copy keeps this header free
- * of kernel includes.  Both sides must stay in sync. */
-#define TEXTBOX_MOD_LCTRL (1u << 4)
-#define TEXTBOX_MOD_RCTRL (1u << 5)
-#define TEXTBOX_MOD_LALT  (1u << 6)
-#define TEXTBOX_MOD_RALT  (1u << 7)
-#define TEXTBOX_MOD_CTRL_ALT_MASK \
-    (TEXTBOX_MOD_LCTRL | TEXTBOX_MOD_RCTRL | TEXTBOX_MOD_LALT | TEXTBOX_MOD_RALT)
 
 typedef struct {
     char     buf[TEXTBOX_MODEL_CAPACITY + 1];  /* always NUL-terminated */

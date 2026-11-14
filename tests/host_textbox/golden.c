@@ -199,13 +199,13 @@ static void test_ctrl_alt_suppressed(void)
     textbox_model_t tb;
 
     textbox_model_init(&tb);
-    textbox_model_handle_event(&tb, U_A, 'a', TEXTBOX_MOD_LCTRL, 1, 0);
+    textbox_model_handle_event(&tb, U_A, 'a', KBD_MOD_LCTRL, 1, 0);
     check(&tb, "", 0, 0, 0, 0, __LINE__);
-    textbox_model_handle_event(&tb, U_A, 'a', TEXTBOX_MOD_RCTRL, 1, 0);
+    textbox_model_handle_event(&tb, U_A, 'a', KBD_MOD_RCTRL, 1, 0);
     check(&tb, "", 0, 0, 0, 0, __LINE__);
-    textbox_model_handle_event(&tb, U_A, 'a', TEXTBOX_MOD_LALT, 1, 0);
+    textbox_model_handle_event(&tb, U_A, 'a', KBD_MOD_LALT, 1, 0);
     check(&tb, "", 0, 0, 0, 0, __LINE__);
-    textbox_model_handle_event(&tb, U_A, 'a', TEXTBOX_MOD_RALT, 1, 0);
+    textbox_model_handle_event(&tb, U_A, 'a', KBD_MOD_RALT, 1, 0);
     check(&tb, "", 0, 0, 0, 0, __LINE__);
     /* Shift/caps bits (0..3) must not suppress a printable insert. */
     textbox_model_handle_event(&tb, U_A, 'a', 0x01, 1, 0);

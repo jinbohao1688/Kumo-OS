@@ -1,16 +1,7 @@
 #include "textbox_model.h"
 
-/* HID usages used by the editor (page 0x07). */
-#define TB_USAGE_ENTER     0x28
-#define TB_USAGE_BACKSPACE 0x2A
-#define TB_USAGE_TAB       0x2B
-#define TB_USAGE_HOME      0x4A
-#define TB_USAGE_DELETE    0x4C
-#define TB_USAGE_END       0x4D
-#define TB_USAGE_RIGHT     0x4F
-#define TB_USAGE_LEFT      0x50
-#define TB_USAGE_DOWN      0x51
-#define TB_USAGE_UP        0x52
+#define TB_CTRL_ALT_MASK \
+    (KBD_MOD_LCTRL | KBD_MOD_RCTRL | KBD_MOD_LALT | KBD_MOD_RALT)
 
 static void insert_char(textbox_model_t *tb, char c)
 {
@@ -67,49 +58,49 @@ void textbox_model_handle_event(textbox_model_t *tb,
         return;
 
     switch (usage) {
-    case TB_USAGE_BACKSPACE:
+    case KBD_USAGE_BACKSPACE:
         if (tb->caret > 0) {
             remove_at(tb, (uint16_t)(tb->caret - 1));
             tb->caret--;
         }
         break;
 
-    case TB_USAGE_DELETE:
+    case KBD_USAGE_DELETE:
         if (tb->caret < tb->len)
             remove_at(tb, tb->caret);
         break;
 
-    case TB_USAGE_LEFT:
+    case KBD_USAGE_LEFT:
         if (tb->caret > 0)
             tb->caret--;
         break;
 
-    case TB_USAGE_RIGHT:
+    case KBD_USAGE_RIGHT:
         if (tb->caret < tb->len)
             tb->caret++;
         break;
 
-    case TB_USAGE_HOME:
+    case KBD_USAGE_HOME:
         tb->caret = 0;
         break;
 
-    case TB_USAGE_END:
+    case KBD_USAGE_END:
         tb->caret = tb->len;
         break;
 
-    case TB_USAGE_TAB:
-    case TB_USAGE_UP:
-    case TB_USAGE_DOWN:
+    case KBD_USAGE_TAB:
+    case KBD_USAGE_UP:
+    case KBD_USAGE_DOWN:
         /* Not handled by the single-line editor: ignored even if the
          * event carries a printable ASCII byte. */
         break;
 
-    case TB_USAGE_ENTER:
+    case KBD_USAGE_ENTER:
         /* First version: no submit callback, no clear, no insert. */
         break;
 
     default:
-        if (!(mods & TEXTBOX_MOD_CTRL_ALT_MASK) &&
+        if (!(mods & TB_CTRL_ALT_MASK) &&
             ascii >= 0x20 && ascii <= 0x7E)
             insert_char(tb, (char)ascii);
         break;
