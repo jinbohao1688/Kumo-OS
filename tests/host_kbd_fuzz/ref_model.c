@@ -6,7 +6,9 @@ enum {
     REF_LSHIFT    = 1u << 0,
     REF_RSHIFT    = 1u << 1,
     REF_CAPS_LOCK = 1u << 2,
-    REF_CAPS_DOWN = 1u << 3
+    REF_CAPS_DOWN = 1u << 3,
+    REF_LCTRL     = 1u << 4,
+    REF_LALT      = 1u << 6
 };
 
 enum {
@@ -114,10 +116,14 @@ int ref_model_feed(ref_model_t *m, uint8_t sc, uint8_t *out)
                 if (code == 0x2A) m->mods &= ~REF_LSHIFT;
                 else if (code == 0x36) m->mods &= ~REF_RSHIFT;
                 else if (code == 0x3A) m->mods &= ~REF_CAPS_DOWN;
+                else if (code == 0x1D) m->mods &= ~REF_LCTRL;
+                else if (code == 0x38) m->mods &= ~REF_LALT;
                 return 0;
             }
             if (sc == 0x2A) { m->mods |= REF_LSHIFT; return 0; }
             if (sc == 0x36) { m->mods |= REF_RSHIFT; return 0; }
+            if (sc == 0x1D) { m->mods |= REF_LCTRL; return 0; }
+            if (sc == 0x38) { m->mods |= REF_LALT; return 0; }
             if (sc == 0x3A) {
                 if (!(m->mods & REF_CAPS_DOWN)) m->mods ^= REF_CAPS_LOCK;
                 m->mods |= REF_CAPS_DOWN;

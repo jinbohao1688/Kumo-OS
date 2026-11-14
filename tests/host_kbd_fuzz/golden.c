@@ -12,9 +12,6 @@ static void fail_at(const char *what, int line, unsigned got, unsigned want)
     exit(1);
 }
 
-#define N(sc)      golden_feed((sc), 0, 0, __LINE__)
-#define C(sc, ch)  golden_feed((sc), 1, (uint8_t)(ch), __LINE__)
-
 #define EXPECT_MODS(want) \
     do { if (kbd_core_mods() != (uint32_t)(want)) \
         fail_at("mods", __LINE__, kbd_core_mods(), (want)); } while (0)
@@ -23,21 +20,77 @@ static void fail_at(const char *what, int line, unsigned got, unsigned want)
     do { if (kbd_core_state() != KBD_NORMAL) \
         fail_at("state", __LINE__, kbd_core_state(), KBD_NORMAL); } while (0)
 
-static void golden_feed(uint8_t sc, int want_count, uint8_t want_char, int line)
+static void expect_counts(const kbd_core_out_t *out, int ascii_count,
+                          int event_count, int line)
+{
+    if (out->ascii_count != ascii_count)
+        fail_at("ascii-count", line, (unsigned)out->ascii_count,
+                (unsigned)ascii_count);
+    if (out->event_count != event_count)
+        fail_at("event-count", line, (unsigned)out->event_count,
+                (unsigned)event_count);
+}
+
+static void expect_event(const kbd_core_out_t *out, uint16_t usage,
+                         int pressed, uint8_t ascii, int line)
+{
+    const key_event_t *ev = &out->events[0];
+
+    expect_counts(out, ascii ? 1 : 0, 1, line);
+    if (ascii && out->ascii[0] != ascii)
+        fail_at("ascii-char", line, out->ascii[0], ascii);
+    if (ev->usage != usage)
+        fail_at("usage", line, ev->usage, usage);
+    if (ev->pressed != pressed)
+        fail_at("pressed", line, ev->pressed, (unsigned)pressed);
+    if (ev->ascii != ascii)
+        fail_at("event-ascii", line, ev->ascii, ascii);
+    if (ev->flags != (ascii ? KEY_FLAG_ASCII : 0))
+        fail_at("event-flags", line, ev->flags,
+                ascii ? KEY_FLAG_ASCII : 0);
+    if (ev->mods != (uint8_t)kbd_core_mods())
+        fail_at("event-mods", line, ev->mods, kbd_core_mods());
+}
+
+/* One byte that must produce neither ASCII nor an event. */
+static void none(uint8_t sc, int line)
 {
     kbd_core_out_t out;
 
     kbd_core_feed(sc, &out);
-    if (out.count != want_count)
-        fail_at("output-count", line, (unsigned)out.count, (unsigned)want_count);
-    if (want_count && out.ascii[0] != want_char)
-        fail_at("output-char", line, out.ascii[0], want_char);
+    expect_counts(&out, 0, 0, line);
     if (kbd_core_steps() < 1)
         fail_at("steps", line, kbd_core_steps(), 1);
 }
 
+/* A make event; ascii == 0 means the event carries no character. */
+static void make(uint8_t sc, uint16_t usage, uint8_t ascii, int line)
+{
+    kbd_core_out_t out;
+
+    kbd_core_feed(sc, &out);
+    expect_event(&out, usage, 1, ascii, line);
+    if (kbd_core_steps() < 1)
+        fail_at("steps", line, kbd_core_steps(), 1);
+}
+
+/* A break event always carries ascii 0. */
+static void brk(uint8_t sc, uint16_t usage, int line)
+{
+    kbd_core_out_t out;
+
+    kbd_core_feed(sc, &out);
+    expect_event(&out, usage, 0, 0, line);
+    if (kbd_core_steps() < 1)
+        fail_at("steps", line, kbd_core_steps(), 1);
+}
+
+#define N(sc)              none((sc), __LINE__)
+#define MAKE(sc, u, ch)    make((sc), (u), (uint8_t)(ch), __LINE__)
+#define BREAK(sc, u)       brk((sc), (u), __LINE__)
+
 /* Print Screen make = E0 2A E0 37; break = E0 B7 E0 AA.  The fake shifts
- * must neither change modifiers nor emit anything. */
+ * must neither change modifiers nor emit ASCII or events. */
 static void case_print_screen(void)
 {
     kbd_core_reset();
@@ -56,7 +109,8 @@ static void case_pause(void)
     EXPECT_NORMAL();
 }
 
-/* Keypad Enter must not submit a shell line (no '\n'). */
+/* Keypad Enter must not submit a shell line and emits no event (the E0
+ * mapping table is not extended in this commit). */
 static void case_keypad_enter(void)
 {
     kbd_core_reset();
@@ -65,7 +119,7 @@ static void case_keypad_enter(void)
     EXPECT_NORMAL();
 }
 
-/* Fake Shift followed by Up: no modifier effect, no character. */
+/* Fake Shift followed by Up: no modifier effect, no character, no event. */
 static void case_fake_shift_then_up(void)
 {
     kbd_core_reset();
@@ -78,34 +132,36 @@ static void case_fake_shift_then_up(void)
 static void case_shift_cross_lr(void)
 {
     kbd_core_reset();
-    N(0x2A);
+    MAKE(0x2A, 0xE1, 0);
     EXPECT_MODS(KBD_MOD_LSHIFT);
-    N(0x36);
+    MAKE(0x36, 0xE5, 0);
     EXPECT_MODS(KBD_MOD_LSHIFT | KBD_MOD_RSHIFT);
-    C(0x1E, 'A');
-    N(0xB6);
+    MAKE(0x1E, 0x04, 'A');
+    BREAK(0xB6, 0xE5);
     EXPECT_MODS(KBD_MOD_LSHIFT);
-    C(0x1E, 'A');
-    N(0xAA);
+    MAKE(0x1E, 0x04, 'A');
+    BREAK(0xAA, 0xE1);
     EXPECT_NO_MODS();
-    C(0x1E, 'a');
+    MAKE(0x1E, 0x04, 'a');
+    BREAK(0x9E, 0x04);
 }
 
 /* Right then left Shift, release left first, then release right. */
 static void case_shift_cross_rl(void)
 {
     kbd_core_reset();
-    N(0x36);
+    MAKE(0x36, 0xE5, 0);
     EXPECT_MODS(KBD_MOD_RSHIFT);
-    N(0x2A);
+    MAKE(0x2A, 0xE1, 0);
     EXPECT_MODS(KBD_MOD_LSHIFT | KBD_MOD_RSHIFT);
-    C(0x1E, 'A');
-    N(0xAA);
+    MAKE(0x1E, 0x04, 'A');
+    BREAK(0xAA, 0xE1);
     EXPECT_MODS(KBD_MOD_RSHIFT);
-    C(0x1E, 'A');
-    N(0xB6);
+    MAKE(0x1E, 0x04, 'A');
+    BREAK(0xB6, 0xE5);
     EXPECT_NO_MODS();
-    C(0x1E, 'a');
+    MAKE(0x1E, 0x04, 'a');
+    BREAK(0x9E, 0x04);
 }
 
 /* Caps Lock affects letters only; digits/punctuation follow Shift. */
@@ -113,44 +169,45 @@ static void case_caps(void)
 {
     kbd_core_reset();
 
-    N(0x3A);                                   /* Caps make */
+    MAKE(0x3A, 0x39, 0);                       /* Caps make */
     EXPECT_MODS(KBD_MOD_CAPS_LOCK | KBD_MOD_CAPS_DOWN);
-    N(0xBA);                                   /* Caps break */
+    BREAK(0xBA, 0x39);                         /* Caps break */
     EXPECT_MODS(KBD_MOD_CAPS_LOCK);
 
-    C(0x1E, 'A');                              /* letter flips */
-    C(0x02, '1');                              /* digit unchanged */
-    C(0x27, ';');                              /* punctuation unchanged */
+    MAKE(0x1E, 0x04, 'A');                     /* letter flips */
+    MAKE(0x02, 0x1E, '1');                     /* digit unchanged */
+    MAKE(0x27, 0x33, ';');                     /* punctuation unchanged */
 
-    N(0x2A);                                   /* Shift on */
-    C(0x1E, 'a');                              /* Caps XOR Shift */
-    C(0x02, '!');                              /* digit follows Shift */
-    C(0x27, ':');                              /* punctuation follows Shift */
-    N(0xAA);                                   /* Shift off */
+    MAKE(0x2A, 0xE1, 0);                       /* Shift on */
+    MAKE(0x1E, 0x04, 'a');                     /* Caps XOR Shift */
+    MAKE(0x02, 0x1E, '!');                     /* digit follows Shift */
+    MAKE(0x27, 0x33, ':');                     /* punctuation follows Shift */
+    BREAK(0xAA, 0xE1);                         /* Shift off */
 
-    N(0x3A); N(0xBA);                          /* Caps off */
+    MAKE(0x3A, 0x39, 0); BREAK(0xBA, 0x39);    /* Caps off */
     EXPECT_NO_MODS();
-    C(0x1E, 'a');
-    C(0x02, '1');
+    MAKE(0x1E, 0x04, 'a');
+    MAKE(0x02, 0x1E, '1');
 
-    N(0x36);                                   /* right Shift on */
-    C(0x02, '!');
-    C(0x27, ':');
-    N(0xB6);
+    MAKE(0x36, 0xE5, 0);                       /* right Shift on */
+    MAKE(0x02, 0x1E, '!');
+    MAKE(0x27, 0x33, ':');
+    BREAK(0xB6, 0xE5);
     EXPECT_NO_MODS();
 }
 
-/* Typematic resends of Caps make must toggle only once per physical press. */
+/* Typematic resends of Caps make must toggle only once per physical press;
+ * each resend still produces a pressed event. */
 static void case_caps_typematic(void)
 {
     kbd_core_reset();
-    N(0x3A);
-    N(0x3A);                                   /* repeat make while held */
-    N(0x3A);
+    MAKE(0x3A, 0x39, 0);
+    MAKE(0x3A, 0x39, 0);
+    MAKE(0x3A, 0x39, 0);
     EXPECT_MODS(KBD_MOD_CAPS_LOCK | KBD_MOD_CAPS_DOWN);
-    N(0xBA);
-    N(0x3A);                                   /* next physical press */
-    N(0xBA);
+    BREAK(0xBA, 0x39);
+    MAKE(0x3A, 0x39, 0);                       /* next physical press */
+    BREAK(0xBA, 0x39);
     EXPECT_NO_MODS();
 }
 

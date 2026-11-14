@@ -13,8 +13,26 @@
 #define KBD_MOD_RSHIFT    (1u << 1)
 #define KBD_MOD_CAPS_LOCK (1u << 2)
 #define KBD_MOD_CAPS_DOWN (1u << 3)
+#define KBD_MOD_LCTRL     (1u << 4)
+#define KBD_MOD_RCTRL     (1u << 5)
+#define KBD_MOD_LALT      (1u << 6)
+#define KBD_MOD_RALT      (1u << 7)
 
-#define KBD_OUT_MAX 1   /* current ASCII-only core: at most one char/byte */
+#define KBD_OUT_MAX         1   /* ASCII channel: at most one char/byte */
+#define KBD_OUT_MAX_EVENTS  1   /* key events: at most one event/byte */
+
+#define KEY_FLAG_ASCII (1u << 0)
+
+typedef struct {
+    uint16_t usage;     /* USB HID Usage Page 0x07 usage ID */
+    uint8_t  ascii;     /* 0 = event carries no printable ASCII */
+    uint8_t  mods;      /* KBD_MOD_* bitmap at event time */
+    uint8_t  flags;     /* KEY_FLAG_* */
+    uint8_t  pressed;   /* 1 = make, 0 = break */
+} key_event_t;
+
+_Static_assert(sizeof(key_event_t) == 6,
+               "key_event_t layout changed; update event ring capacity math");
 
 enum kbd_core_state {
     KBD_NORMAL,
@@ -27,13 +45,16 @@ enum kbd_core_state {
 };
 
 typedef struct {
+    key_event_t events[KBD_OUT_MAX_EVENTS];
+    int event_count;
     uint8_t ascii[KBD_OUT_MAX];
-    int count;
+    int ascii_count;
 } kbd_core_out_t;
 
 void kbd_core_reset(void);
 
-/* Feed one scancode byte.  out->count is set to 0..KBD_OUT_MAX. */
+/* Feed one scancode byte.  Sets out->ascii_count to 0..KBD_OUT_MAX and
+ * out->event_count to 0..KBD_OUT_MAX_EVENTS. */
 void kbd_core_feed(uint8_t sc, kbd_core_out_t *out);
 
 uint32_t kbd_core_mods(void);

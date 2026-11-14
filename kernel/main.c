@@ -936,6 +936,11 @@ void kmain(unsigned int magic, void *multiboot_info) {
     serial_write_string("Shell: enabling interrupts (sti) + entering idle/scheduler loop...\n");
     __asm__ volatile("sti");
     for (;;) {
+        /* IF=0 bounded keyboard pump: wm_flush_dirty() ends with sti, so
+         * re-disable interrupts before touching the SPSC event ring. */
+        __asm__ volatile("cli");
+        keyboard_pump_events();
+
         if (wm_has_dirty())
             wm_flush_dirty();
 

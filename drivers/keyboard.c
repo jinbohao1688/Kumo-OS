@@ -63,16 +63,76 @@ int keyboard_poll_char(void)
     return (int)c;
 }
 
+/* ── Key-event ring ──
+ * 64 slots, one kept free to distinguish empty from full → 63 usable.
+ * Single-producer (IRQ1 writes key_head, data before index) / single-
+ * consumer (idle-only keyboard_pump_events() writes key_tail, data before
+ * index).  The consumer runs with IF=0, but the SPSC rules are kept so a
+ * future IF=1 consumer remains correct.  Full ring: drop, never overwrite. */
+#define KEY_RING_SIZE 64
+
+static key_event_t key_ring[KEY_RING_SIZE];
+static volatile uint32_t key_head;
+static volatile uint32_t key_tail;
+static volatile uint32_t key_drop_count;
+static uint32_t key_consumed;   /* idle pump only */
+
+static void key_ring_put(const key_event_t *ev)
+{
+    uint32_t next = (key_head + 1) & (KEY_RING_SIZE - 1);
+    if (next == key_tail) {
+        key_drop_count++;
+        return;
+    }
+    key_ring[key_head] = *ev;
+    __asm__ volatile("" ::: "memory");   /* payload before head */
+    key_head = next;
+}
+
+/* Bounded consumer: at most 32 events per call.  No focus-aware routing
+ * exists yet, so events are consumed and discarded; the routing commit
+ * hands them to the textbox or the READCHAR compatibility ring. */
+void keyboard_pump_events(void)
+{
+    int budget = 32;
+
+    while (budget-- > 0 && key_tail != key_head) {
+        key_event_t ev = key_ring[key_tail];
+        __asm__ volatile("" ::: "memory");   /* payload before tail */
+        key_tail = (key_tail + 1) & (KEY_RING_SIZE - 1);
+        key_consumed++;
+        (void)ev;
+    }
+
+#ifdef KUMO_DEV_BUILD
+    /* One line per boot, after the ring demonstrably moved or dropped
+     * (Decision-013: bounded diagnostics).  Not in release builds. */
+    static int reported;
+    if (!reported && (key_consumed >= 32 || key_drop_count)) {
+        reported = 1;
+        serial_write_string("[kbd] events=");
+        serial_write_hex(key_consumed);
+        serial_write_string(" dropped=");
+        serial_write_hex(key_drop_count);
+        serial_write_string("\n");
+    }
+#endif
+}
+
 /* Scancode parsing (Set 1 tables, modifier state, E0/E1 machine) lives in
  * keyboard_core.c so it can be fuzzed on the host.  The driver keeps only
- * port I/O and the ring buffer. */
+ * port I/O and the two rings.  One inb, at most one ASCII byte and one
+ * event per IRQ; no outb, allocation, serial output or drawing here. */
 void keyboard_handle_interrupt(void)
 {
     kbd_core_out_t out;
 
     kbd_core_feed(inb(PS2_DATA), &out);
-    for (int i = 0; i < out.count; i++)
+
+    for (int i = 0; i < out.ascii_count; i++)
         kbd_ring_put(out.ascii[i]);
+    for (int i = 0; i < out.event_count; i++)
+        key_ring_put(&out.events[i]);
 }
 
 void keyboard_init(void)

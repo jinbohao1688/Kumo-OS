@@ -68,10 +68,28 @@ static void run_feed(uint32_t seed, uint32_t index, uint8_t sc,
         fail("steps-per-byte", seed, index, sc,
              kbd_core_steps() - steps_before, 2);
 
-    if (out->count < 0 || out->count > KBD_OUT_MAX)
-        fail("out-bounds", seed, index, sc, (unsigned)out->count, KBD_OUT_MAX);
-    if (out->count == 1 && out->ascii[0] == 0)
+    if (out->ascii_count < 0 || out->ascii_count > KBD_OUT_MAX)
+        fail("out-bounds", seed, index, sc,
+             (unsigned)out->ascii_count, KBD_OUT_MAX);
+    if (out->ascii_count == 1 && out->ascii[0] == 0)
         fail("out-zero", seed, index, sc, 0, 1);
+
+    if (out->event_count < 0 || out->event_count > KBD_OUT_MAX_EVENTS)
+        fail("event-bounds", seed, index, sc,
+             (unsigned)out->event_count, KBD_OUT_MAX_EVENTS);
+    for (int e = 0; e < out->event_count; e++) {
+        const key_event_t *ev = &out->events[e];
+        if (ev->usage == 0)
+            fail("event-usage-zero", seed, index, sc, 0, 1);
+        if (ev->pressed > 1)
+            fail("event-pressed", seed, index, sc, ev->pressed, 1);
+        if (ev->flags & ~KEY_FLAG_ASCII)
+            fail("event-flags", seed, index, sc, ev->flags, KEY_FLAG_ASCII);
+        if ((ev->flags & KEY_FLAG_ASCII) != (ev->ascii != 0))
+            fail("event-ascii-flag", seed, index, sc, ev->flags, ev->ascii);
+        if (ev->mods != (uint8_t)kbd_core_mods())
+            fail("event-mods", seed, index, sc, ev->mods, kbd_core_mods());
+    }
 
     if (check_shift &&
         ((before ^ kbd_core_mods()) & (KBD_MOD_LSHIFT | KBD_MOD_RSHIFT))) {
@@ -80,10 +98,10 @@ static void run_feed(uint32_t seed, uint32_t index, uint8_t sc,
     }
 
     ref_count = ref_model_feed(&ref, sc, rp);
-    if (out->count != ref_count)
+    if (out->ascii_count != ref_count)
         fail("diff-count", seed, index, sc,
-             (unsigned)out->count, (unsigned)ref_count);
-    if (out->count && out->ascii[0] != ref_char)
+             (unsigned)out->ascii_count, (unsigned)ref_count);
+    if (out->ascii_count && out->ascii[0] != ref_char)
         fail("diff-ascii", seed, index, sc, out->ascii[0], ref_char);
     if (kbd_core_mods() != ref.mods)
         fail("diff-mods", seed, index, sc, kbd_core_mods(), ref.mods);
@@ -112,7 +130,7 @@ int main(void)
             uint8_t sc = (uint8_t)rng_next();
 
             run_feed(seed, index, sc, 1, &out);
-            emitted += (unsigned)out.count;
+            emitted += (unsigned)out.ascii_count;
 
             /* Property 3: garbage prefix, then two known-good bytes. */
             if ((index + 1) % CHECKPOINT_INTERVAL == 0) {
@@ -122,20 +140,26 @@ int main(void)
                 uint8_t expect = (shift ^ caps) ? 'A' : 'a';
 
                 run_feed(seed, index, 0x00, 0, &out);
-                emitted += (unsigned)out.count;
+                emitted += (unsigned)out.ascii_count;
                 if (kbd_core_state() != KBD_NORMAL)
                     fail("resync-state", seed, index, 0x00,
                          kbd_core_state(), KBD_NORMAL);
-                if (out.count != 0)
+                if (out.ascii_count != 0 || out.event_count != 0)
                     fail("resync-output", seed, index, 0x00,
-                         (unsigned)out.count, 0);
+                         (unsigned)out.ascii_count + (unsigned)out.event_count,
+                         0);
 
                 index++;
                 run_feed(seed, index, 0x1E, 0, &out);
-                emitted += (unsigned)out.count;
-                if (out.count != 1 || out.ascii[0] != expect)
+                emitted += (unsigned)out.ascii_count;
+                if (out.ascii_count != 1 || out.ascii[0] != expect)
                     fail("resync-letter", seed, index, 0x1E,
-                         out.count ? out.ascii[0] : 0, expect);
+                         out.ascii_count ? out.ascii[0] : 0, expect);
+                if (out.event_count != 1 || out.events[0].usage != 0x04 ||
+                    out.events[0].pressed != 1 ||
+                    out.events[0].ascii != expect)
+                    fail("resync-event", seed, index, 0x1E,
+                         out.event_count ? out.events[0].usage : 0, 0x04);
                 checkpoints++;
             }
         }
@@ -148,9 +172,11 @@ int main(void)
     }
 
     printf("PASS seeds=%d bytes=%llu emitted=%u checkpoints=%u "
-           "properties=steps-per-byte,out-bounds,out-zero,"
-           "shift-changed-by-non-shift,resync-state,resync-output,"
-           "resync-letter,diff-count,diff-ascii,diff-mods,diff-state\n",
+           "properties=steps-per-byte,out-bounds,out-zero,event-bounds,"
+           "event-usage-zero,event-pressed,event-flags,event-ascii-flag,"
+           "event-mods,shift-changed-by-non-shift,resync-state,"
+           "resync-output,resync-letter,resync-event,diff-count,"
+           "diff-ascii,diff-mods,diff-state\n",
            SEED_COUNT, total_bytes, total_emitted, total_checkpoints);
     return 0;
 }
