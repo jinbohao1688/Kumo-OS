@@ -17,18 +17,37 @@ void wm_init(void)
     keyboard_set_key_sink(wm_dispatch_key);
 }
 
+/* The focus border is part of the widget's appearance, so gaining or losing
+ * focus must damage that window.  Called from the idle pump (Esc) and from
+ * IRQ12 click routing; wm_mark_dirty is safe in both. */
+static void focus_mark_dirty(const key_focus_t *f)
+{
+    if (f && f->window)
+        wm_mark_dirty(f->window->x, f->window->y,
+                      f->window->w + 1, f->window->h + 1);
+}
+
 /* Single-core word store; the idle pump runs IF=0, so a focus change made
  * from IRQ12 cannot interleave with routing. */
 void wm_set_key_focus(key_focus_t *f)
 {
+    key_focus_t *old = g_key_focus;
+
     g_key_focus = f;
-    if (f)
+    if (old && old != f)
+        focus_mark_dirty(old);
+    if (f) {
+        focus_mark_dirty(f);
         kbd_ascii_request_flush();
+    }
 }
 
 void wm_clear_key_focus(void)
 {
+    key_focus_t *old = g_key_focus;
+
     g_key_focus = NULL;
+    focus_mark_dirty(old);
 }
 
 key_focus_t *wm_get_key_focus(void)
@@ -45,6 +64,14 @@ ascii_route_t wm_ascii_route(void)
 void wm_dispatch_key(const key_event_t *ev)
 {
     key_focus_t *f = g_key_focus;
+
+    /* Esc is WM-owned: drop keyboard focus before the focused widget (or
+     * the shell) can see it.  The widget only redraws on the next idle
+     * flush, from the dirty rectangle marked by wm_clear_key_focus(). */
+    if (ev->pressed && ev->usage == KBD_USAGE_ESCAPE) {
+        wm_clear_key_focus();
+        return;
+    }
 
     if (wm_ascii_route() == ASCII_ROUTE_WIDGET) {
         if (f->on_key)

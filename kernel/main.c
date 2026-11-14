@@ -33,6 +33,7 @@
 #include "../wm/window.h"
 #include "../wm/wm.h"
 #include "../app/calc.h"
+#include "../app/textbox_demo.h"
 
 /*
  * FUTURE REFACTOR (Decision-009, 3rd recurrence): all state-modifying
@@ -427,8 +428,11 @@ static void on_mouse_click(int32_t x, int32_t y, uint8_t buttons)
             wm_remove_window(hit);
             return;
         }
-        /* Mouse-down: title bar hit test for drag (priority 2) */
+        /* Mouse-down: title bar hit test for drag (priority 2).
+         * Any title-bar click — including the focused window's own —
+         * releases keyboard focus before drag starts. */
         if (hit && window_hit_test_title_bar(hit, x, y)) {
+            wm_clear_key_focus();
             g_drag_move_diag = 0;
             serial_write_string("DRAG: start on '");
             serial_write_string((char *)hit->title);
@@ -453,6 +457,12 @@ static void on_mouse_click(int32_t x, int32_t y, uint8_t buttons)
             serial_write_hex((uint32_t)(hit->y + TITLE_BAR_H));
             serial_write_string(")\n");
         }
+        /* Textbox hit sets keyboard focus; every other mouse-down
+         * (desktop, other windows, calc buttons, demo body) clears it. */
+        if (textbox_demo_handle_click(x, y))
+            return;
+        wm_clear_key_focus();
+
         if (calc_handle_click(x, y, buttons))
             return;
         wm_handle_click(x, y, buttons);
@@ -698,6 +708,10 @@ void kmain(unsigned int magic, void *multiboot_info) {
         /* ── Phase 15: Calculator app ── */
         serial_write_string("\n=== Phase 15: Calculator ===\n");
         calc_init();
+
+        /* ── Phase 20: textbox demo window (visible in release too) ── */
+        serial_write_string("\n=== Phase 20: Textbox ===\n");
+        textbox_demo_init();
 
 #ifdef KUMO_DEV_BUILD
         /* ── Phase 15: Calculator self-check — 5 + 3 = 8 ──

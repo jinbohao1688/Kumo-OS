@@ -21,6 +21,7 @@
 /* USB HID Usage Page 0x07 IDs used by GUI key consumers.  Declared here so
  * the driver tables, wm/textbox_model.c and the host tests share one
  * definition instead of mirroring numeric literals. */
+#define KBD_USAGE_ESCAPE    0x29
 #define KBD_USAGE_ENTER     0x28
 #define KBD_USAGE_BACKSPACE 0x2A
 #define KBD_USAGE_TAB       0x2B

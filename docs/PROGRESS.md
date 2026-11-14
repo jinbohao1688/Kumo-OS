@@ -1290,3 +1290,43 @@ T1（文本框基础输入）依赖提交 4 的文本框，尚未验证；T3 的
 
 T1（文本框基础输入）的模型层行为已由本提交覆盖；控件绘制、焦点接入
 与鼠标命中留待提交 5。T2 的编辑键模型层同样已覆盖。
+
+### 提交 5：文本框控件绘制与演示窗口（2026-11-15）
+
+- [x] `wm/textbox.{c,h}`：`textbox_t` = `key_focus_t`（首成员）+ 模型 + 父窗口 +
+  相对矩形 + 调色板；`textbox_draw()` 为纯绘制函数
+- [x] `wm/textbox_model.o` 链接进内核（PMM 日志地址后移一页为预期变化）
+- [x] 绘制：内缩 1px 背景 + 边框（聚焦时换 `focus_border_color`）+ 可见字符片段 +
+  静态 1px 竖线光标；光标列仅在 `0..inner_width-1` 内绘制
+- [x] 可见片段拷入栈缓冲 `char visible[129]`，长度
+      `min(len-scroll, inner_width, 128)`，严格有界
+- [x] 绘制只在 idle `wm_flush_dirty` 发生；键盘泵只改模型并标脏控件矩形；
+      IRQ1 路径不绘制、不打印
+- [x] 焦点规则：点击文本框 → `wm_set_key_focus`；其他任何鼠标按下（桌面、
+      同/异窗口标题栏、关闭按钮、计算器）→ 清焦点；Esc 在 `wm_dispatch_key`
+      中先于焦点持有者拦截并清焦点；焦点变化时标脏对应窗口
+- [x] `wm_remove_window` 对真实文本框验证会清焦点并打
+      `WM: keyboard focus cleared (window removed)`
+- [x] 演示窗口 `app/textbox_demo.*` 在 release 中可见（(60,400) 360×90）
+- [x] DEV 诊断：每次聚焦会话前 16 个事件打印 `[tb] N buf/len/caret/scroll`，
+      之后最多 16 条滚动变化行，满缓冲一条 `[tb] full … drops=`；
+      `textbox_diag_reset()` 在点击聚焦时重置预算；release 无任何 `[tb]` 字符串
+
+### 验证结果（提交 5）
+
+| 项 | 结果 |
+|----|------|
+| make test | 键盘：GOLDEN 12 + 4 seeds × 1,001,952 bytes；文本框：13 golden + 32 cases × 10,000 事件、352 break 探针；普通与 ASan/UBSan 全 PASS |
+| V1–V4/V6 | 全部 rc=0；shift/caps/kp/print-pause/双 shift 语义与提交 4 一致 |
+| V5 | prompts=61、available=20、help_lines=20、ls 列表每轮 1 项、ticks=22、日志 13530 字节；release 无 `[kbd]`/dropped 行 |
+| T1 模型快照 | 10 行 `[tb]` 精确匹配：a→ab→abc→Left(caret 2)→Home(0)→End(3)→Delete(no-op)→3×Backspace→空 |
+| T1 像素回退 | screendump 文本区（x 74–406, y 448–464）在“输入前”与“3 次退格后”逐像素相同，diff=0（排除光标列 x=74，实际该列也相同） |
+| 焦点隔离 | 聚焦时键入 abc，shell 提示符未回显 `# abc`；Esc 后 help 执行；点桌面后 help 再次执行 |
+| 关窗 | 点击聚焦文本框的关闭按钮：打印 close/focus cleared 两行，随后 help 在 shell 执行，无崩溃 |
+| 横向滚动 | 输入 50 字符后 `scroll` 变化行出现，终态 caret=50 scroll=10；caret 列 40 在 `0..40` 可视窗口内 |
+| 满缓冲 | 128 字符时恰好一条 `[tb] full caret=128 scroll=88 drops=0`，继续输入不越界、系统存活 |
+| IRQ 审查 | `keyboard_handle_interrupt` 仅一次 `inb(0x60)` + `key_ring_put`；无 outb/serial/kmalloc/draw |
+| release 字符串 | 无 `[tb]`、无 `Phase 20 [dev]`、无 `focus routing self-test`/`burst injected` |
+
+无头环境无法确认、需本地 VNC 人工确认：光标竖线的观感与闪烁（当前为静态线）、
+聚焦边框换色的视觉对比、长文本滚动时的重绘流畅度、关闭窗口后的桌面重绘是否有残影。

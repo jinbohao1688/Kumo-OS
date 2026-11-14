@@ -21,7 +21,7 @@ ISO_OUT     := $(BUILD_DIR)/kumo.iso
 
 # Sources
 ASM_SRCS    := boot/multiboot_header.asm arch/x86/boot.asm arch/x86/isr_stub.asm arch/x86/isr.asm arch/x86/irq.asm sched/switch.asm arch/x86/syscall.asm arch/x86/ring3.asm
-C_SRCS      := kernel/main.c drivers/serial.c drivers/mouse.c drivers/keyboard.c drivers/keyboard_core.c arch/x86/gdt.c arch/x86/idt.c arch/x86/exception.c arch/x86/pic.c arch/x86/irq_handler.c mm/multiboot.c mm/pmm.c arch/x86/paging.c mm/kheap.c sched/task.c arch/x86/tss.c arch/x86/syscall_dispatch.c fs/vfs.c fs/ramfs.c fs/elf.c gfx/primitives.c gfx/font.c wm/window.c wm/wm.c wm/button.c app/calc.c
+C_SRCS      := kernel/main.c drivers/serial.c drivers/mouse.c drivers/keyboard.c drivers/keyboard_core.c arch/x86/gdt.c arch/x86/idt.c arch/x86/exception.c arch/x86/pic.c arch/x86/irq_handler.c mm/multiboot.c mm/pmm.c arch/x86/paging.c mm/kheap.c sched/task.c arch/x86/tss.c arch/x86/syscall_dispatch.c fs/vfs.c fs/ramfs.c fs/elf.c gfx/primitives.c gfx/font.c wm/window.c wm/wm.c wm/button.c wm/textbox_model.c wm/textbox.c app/calc.c app/textbox_demo.c
 
 # Objects (under build/)
 ASM_OBJS    := $(patsubst %.asm,$(BUILD_DIR)/%.o,$(notdir $(ASM_SRCS)))
@@ -32,11 +32,7 @@ OBJS        := $(ASM_OBJS) $(C_OBJS)
 
 .PHONY: all run run-vnc clean test
 
-# wm/textbox_model.c is shared verbatim with the host tests.  Compile it with
-# the kernel toolchain now, but do not link it in: this commit adds the model
-# only, no runtime caller.  Linking would grow the image and shift PMM
-# addresses in the serial log for no behavioural reason.
-all: $(ISO_OUT) $(BUILD_DIR)/textbox_model.o
+all: $(ISO_OUT)
 
 run: all
 	qemu-system-i386 -cdrom $(ISO_OUT) -nographic
@@ -71,7 +67,7 @@ $(ISO_OUT): $(KERNEL_ELF)
 
 # ── Link ──
 
-$(KERNEL_ELF): $(OBJS) linker.ld $(BUILD_DIR)/test_ramfs.h $(BUILD_DIR)/shell.h $(BUILD_DIR)/test_bad_ptr.h $(BUILD_DIR)/test_boundary.h $(BUILD_DIR)/test_null.h $(BUILD_DIR)/hello_elf.h $(BUILD_DIR)/regtest_a.h $(BUILD_DIR)/regtest_b.h $(BUILD_DIR)/test_probe_a.h $(BUILD_DIR)/test_probe_b.h wm/window.h wm/wm.h wm/button.h app/calc.h drivers/mouse.h drivers/keyboard.h drivers/keyboard_core.h
+$(KERNEL_ELF): $(OBJS) linker.ld $(BUILD_DIR)/test_ramfs.h $(BUILD_DIR)/shell.h $(BUILD_DIR)/test_bad_ptr.h $(BUILD_DIR)/test_boundary.h $(BUILD_DIR)/test_null.h $(BUILD_DIR)/hello_elf.h $(BUILD_DIR)/regtest_a.h $(BUILD_DIR)/regtest_b.h $(BUILD_DIR)/test_probe_a.h $(BUILD_DIR)/test_probe_b.h wm/window.h wm/wm.h wm/button.h wm/textbox.h wm/textbox_model.h app/calc.h app/textbox_demo.h drivers/mouse.h drivers/keyboard.h drivers/keyboard_core.h
 	$(LD) $(LDFLAGS) -o $@ $(OBJS)
 
 # ── Assemble (each .asm → build/<name>.o) ──
@@ -177,10 +173,16 @@ $(BUILD_DIR)/wm.o: wm/wm.c wm/wm.h wm/window.h gfx/primitives.h mm/multiboot.h d
 $(BUILD_DIR)/button.o: wm/button.c wm/button.h wm/window.h gfx/primitives.h gfx/font.h drivers/serial.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/textbox_model.o: wm/textbox_model.c wm/textbox_model.h | $(BUILD_DIR)
+$(BUILD_DIR)/textbox_model.o: wm/textbox_model.c wm/textbox_model.h drivers/keyboard_core.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/textbox.o: wm/textbox.c wm/textbox.h wm/wm.h wm/window.h wm/textbox_model.h gfx/primitives.h gfx/font.h drivers/keyboard_core.h drivers/serial.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/calc.o: app/calc.c app/calc.h wm/wm.h wm/button.h wm/window.h gfx/primitives.h gfx/font.h drivers/serial.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/textbox_demo.o: app/textbox_demo.c app/textbox_demo.h wm/wm.h wm/window.h wm/textbox.h wm/textbox_model.h gfx/primitives.h drivers/serial.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 # ── Ensure build dir exists ──
