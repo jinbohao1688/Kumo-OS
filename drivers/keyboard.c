@@ -100,25 +100,8 @@ static int sc_is_letter(uint8_t sc)
            (sc >= 0x2C && sc <= 0x32);
 }
 
-void keyboard_handle_interrupt(void)
+static void kbd_make(uint8_t sc)
 {
-    uint8_t sc = inb(PS2_DATA);
-
-    /* Controller reply bytes are not scancodes — ignore. */
-    if (sc == 0xFA || sc == 0xFE) return;
-
-    if (sc == 0xE0) return;   /* extended prefix — ignore (arrows/etc. not needed) */
-
-    /* Break code: high bit set.  Only track modifier release. */
-    if (sc & 0x80) {
-        uint8_t make = sc & 0x7F;
-        if (make == 0x2A)      mod_state &= ~MOD_LSHIFT;
-        else if (make == 0x36) mod_state &= ~MOD_RSHIFT;
-        else if (make == 0x3A) mod_state &= ~MOD_CAPS_DOWN;
-        return;
-    }
-
-    /* Make codes */
     if (sc == 0x2A) { mod_state |= MOD_LSHIFT; return; }
     if (sc == 0x36) { mod_state |= MOD_RSHIFT; return; }
     if (sc == 0x3A) {
@@ -136,6 +119,100 @@ void keyboard_handle_interrupt(void)
     uint8_t ascii = shifted ? scancode_ascii_shift[sc] : scancode_ascii[sc];
     if (ascii != 0)
         kbd_ring_put(ascii);
+}
+
+static void kbd_break(uint8_t sc)
+{
+    if (sc == 0x2A)      mod_state &= ~MOD_LSHIFT;
+    else if (sc == 0x36) mod_state &= ~MOD_RSHIFT;
+    else if (sc == 0x3A) mod_state &= ~MOD_CAPS_DOWN;
+}
+
+/* ── Scancode stream state ──
+ * Set 1 delivers extended keys as an 0xE0 prefix plus one more byte, and
+ * Pause as an 0xE1-prefixed six-byte sequence.  Extended bytes must never
+ * fall through to the main make/break path: the fake-shift codes
+ * (E0 2A/36/AA/B6) would corrupt modifier state, and E0 1C (keypad Enter)
+ * would submit a shell line.
+ *
+ * Every input byte advances the state by at most one step.  An E1 mismatch
+ * returns to KBD_NORMAL and re-dispatches the offending byte once; at most
+ * two passes per byte, no recursion, so interrupt stack depth is constant.
+ * There are no loops that wait for more input, no allocation and no output
+ * beyond at most one ring-buffer character. */
+
+enum {
+    KBD_NORMAL,
+    KBD_E0,
+    KBD_E1_1D,
+    KBD_E1_45,
+    KBD_E1_E1,
+    KBD_E1_9D,
+    KBD_E1_C5
+};
+
+static uint8_t kbd_state;
+
+static void kbd_feed(uint8_t sc)
+{
+    int redispatch = 1;
+
+    while (redispatch) {
+        redispatch = 0;
+
+        /* Controller replies can appear in any state. */
+        if (sc == 0xFA || sc == 0xFE) return;
+
+        switch (kbd_state) {
+        case KBD_E0:
+            kbd_state = KBD_NORMAL;
+            if (sc == 0xE0) { kbd_state = KBD_E0; return; }    /* restarts prefix */
+            if (sc == 0xE1) { kbd_state = KBD_E1_1D; return; }
+            if (sc == 0x35) { kbd_ring_put('/'); return; }      /* keypad / */
+            /* Fake shift, keypad Enter, arrows and every other extended
+             * key: no character, no modifier change. */
+            return;
+
+        case KBD_E1_1D:
+            if (sc == 0x1D) { kbd_state = KBD_E1_45; return; }
+            kbd_state = KBD_NORMAL;
+            redispatch = 1;
+            break;
+        case KBD_E1_45:
+            if (sc == 0x45) { kbd_state = KBD_E1_E1; return; }
+            kbd_state = KBD_NORMAL;
+            redispatch = 1;
+            break;
+        case KBD_E1_E1:
+            if (sc == 0xE1) { kbd_state = KBD_E1_9D; return; }
+            kbd_state = KBD_NORMAL;
+            redispatch = 1;
+            break;
+        case KBD_E1_9D:
+            if (sc == 0x9D) { kbd_state = KBD_E1_C5; return; }
+            kbd_state = KBD_NORMAL;
+            redispatch = 1;
+            break;
+        case KBD_E1_C5:
+            kbd_state = KBD_NORMAL;
+            if (sc == 0xC5) return;
+            redispatch = 1;
+            break;
+
+        case KBD_NORMAL:
+        default:
+            if (sc == 0xE0) { kbd_state = KBD_E0; return; }
+            if (sc == 0xE1) { kbd_state = KBD_E1_1D; return; }
+            if (sc & 0x80) kbd_break(sc & 0x7F);
+            else           kbd_make(sc);
+            return;
+        }
+    }
+}
+
+void keyboard_handle_interrupt(void)
+{
+    kbd_feed(inb(PS2_DATA));
 }
 
 void keyboard_init(void)
