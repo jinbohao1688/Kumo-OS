@@ -1264,3 +1264,29 @@ QEMU monitor 显示 EIP 落在 `coalesce_backward()` 循环，根因是阶段 3/
 T1（文本框基础输入）依赖提交 4 的文本框，尚未验证；T3 的“失焦回 shell”
 由 DEV 焦点自检等价覆盖。T8 与 DEV 自检共用 DEV_BUILD；T8 的 spin 任务
 另需 `-DKUMO_T8_TEST`，该构建下跳过会主动 `#PF` 的 Phase 12 probe。
+
+### 提交 4：文本框纯模型（2026-11-15）
+
+- [x] 新增 `wm/textbox_model.{c,h}`：128 字节缓冲、`len/caret/scroll`，
+      不包含任何内核头文件；内核工具链与宿主机测试编译同一份 `.c`
+- [x] 只响应 make 事件；编辑键按 HID usage 分发，不读事件 ASCII；
+      Tab/Up/Down/其他非编辑 usage 忽略
+- [x] 可打印字符仅接受 0x20–0x7E；Ctrl/Alt（bit 4–7）任一按下时忽略
+- [x] 满缓冲插入被拒绝并计入 `full_drops`
+- [x] Enter 第一版为 no-op（不插入、不清空、不移动 caret、无 `on_submit`），
+      理由已写入设计文档 §6.2
+- [x] 宿主机黄金向量 13 组 + 独立参考模型差分/属性测试 + ASan/UBSan
+- [x] `make test` 纳入 `tests/host_textbox`
+
+### 验证结果（提交 4）
+
+| 项 | 结果 |
+|----|------|
+| make test | 键盘：GOLDEN 12 + 4 seeds × 1,001,952 bytes；文本框：13 golden 向量 + 32 cases × 10,000 = 320,000 事件、352 次 break 探针；普通与 ASan/UBSan 全 PASS |
+| 不变量 | `caret ≤ len ≤ 128`、`buf[len] == '\0'`、字符仅可打印、宽度 >0 时 `scroll ≤ caret < scroll+w`、`full_drops` 单调 |
+| 内核构建 | `make` 通过；`wm/textbox_model.o` 用内核工具链编译成功，但本提交不链接（无运行路径） |
+| 内核镜像 | 平铺镜像 sha256 与提交 3 完全一致（`121fefb3…`） |
+| V5 | prompts=61、help 输出=20、hello.elf=25、ticks=22、日志 13471 字节，与提交 3 指标一致；行级差异仅为周期性 tick 输出与输入回显的交错时序（镜像相同） |
+
+T1（文本框基础输入）的模型层行为已由本提交覆盖；控件绘制、焦点接入
+与鼠标命中留待提交 5。T2 的编辑键模型层同样已覆盖。

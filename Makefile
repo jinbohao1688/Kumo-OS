@@ -32,7 +32,11 @@ OBJS        := $(ASM_OBJS) $(C_OBJS)
 
 .PHONY: all run run-vnc clean test
 
-all: $(ISO_OUT)
+# wm/textbox_model.c is shared verbatim with the host tests.  Compile it with
+# the kernel toolchain now, but do not link it in: this commit adds the model
+# only, no runtime caller.  Linking would grow the image and shift PMM
+# addresses in the serial log for no behavioural reason.
+all: $(ISO_OUT) $(BUILD_DIR)/textbox_model.o
 
 run: all
 	qemu-system-i386 -cdrom $(ISO_OUT) -nographic
@@ -49,6 +53,7 @@ clean:
 # Host-side keyboard core tests (fuzz + differential + golden + sanitizers).
 test:
 	$(MAKE) -C tests/host_kbd_fuzz test
+	$(MAKE) -C tests/host_textbox test
 
 # ── ISO ──
 
@@ -170,6 +175,9 @@ $(BUILD_DIR)/wm.o: wm/wm.c wm/wm.h wm/window.h gfx/primitives.h mm/multiboot.h d
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/button.o: wm/button.c wm/button.h wm/window.h gfx/primitives.h gfx/font.h drivers/serial.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/textbox_model.o: wm/textbox_model.c wm/textbox_model.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/calc.o: app/calc.c app/calc.h wm/wm.h wm/button.h wm/window.h gfx/primitives.h gfx/font.h drivers/serial.h | $(BUILD_DIR)
