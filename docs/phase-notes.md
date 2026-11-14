@@ -606,3 +606,55 @@ commit e978444 未推送，不会被远程仓库引用。
   save/restore 的前提下，是否可以在 `wm_flush_dirty()` 里省略
 - 是否需要将 `wm_flush_dirty()` 的实际绘制工作推迟到 IRQ 上下文之外执行
   （例如只标记 dirty，在下一次 timer tick 或 idle 时执行 flush）
+
+---
+
+## 阶段 19 暴露的历史堆缺陷：页首必为块头 (2026-11-14)
+
+**现象**：Phase 19 键盘驱动调试中，输入 `help` 回车后 shell 永久挂起，
+IRQ1 不再响应。初始现场极像键盘/中断问题：`IF=0`，PIC 中 IRQ0/IRQ1
+都挂在 IRR、均未屏蔽、ISR 为空。
+
+**定位**：QEMU monitor 显示 `EIP` 落在 `coalesce_backward()` 的
+`curr = curr + curr->size` 循环；栈上 `b=0x00155550`、`size=0x1AB0`、
+调用者正是 `SYSCALL_WRITECONSOLE` 末尾的 `kfree`。该块位于 4 页扩展区
+的第 3 页，`page_of(b)` 落在前一个块的数据区，读出 `size=0` → 死循环。
+`kbd_head == kbd_tail`、IMR/ISR 正常，键盘与中断链路全部排除。
+
+**根因**：阶段 3/8b 为了支持 >4KB 分配，把每次 `pmm_alloc_contiguous_pages()`
+的结果作为一个**多页块**插入空闲链表；但 `coalesce_backward()` 仍假设
+“页首一定是块头”，从 `page_of(b)` 起走链。多页块一旦被切分，这个假设
+立刻失效。`coalesce_forward()` 同样以页为界，但它是“少合并”，不会破坏
+不变量，所以问题只在 backward 侧表现为死循环/静默误合并。
+
+**为什么 16 个阶段才发现**：触发只需要“释放一个不在页首、且其页首位于
+另一块数据区的块”。早期启动路径的分配/释放很少落在这种位置；阶段 19
+的 `WRITECONSOLE` 对每段输出做 kmalloc/kfree（`help` 文本 233 字节），
+恰好把块放到扩展区第 3 页，才稳定暴露。`ls` 的输出分配位置不同，不触发——
+这也解释了“同一次启动里 `ls` 好好的，`help` 一按就死”。
+
+**修复**（`mm/kheap.c`）：
+- 新增堆区域表（base/end），初始区与每次扩展登记；
+- backward 从 `region->base` 起走，必须精确落在 `b`；
+- 双向链都加有界保护（size 合法、8 字节对齐、不越 `region_end`、严格前进），
+  失败即放弃合并并 `fl_insert(b)`；中断上下文里不可能再出现无界循环；
+- forward 的合并范围保持“仅本页内”，只加检查。跨页 forward 合并另开提交。
+
+**复现与验证**：DEV_BUILD 自测在 `kheap_init` 末尾构造
+“`a(0x1000)` + `p(0x1558)` + `b(0x108)` 且页 2 起点落在 p 数据区”，
+`kfree(b)` 在旧代码上稳定死循环（串口停在 `kfree mid-page block`，
+`EIP` 在 `coalesce_backward`，`IF=0`）；修复后返回并合并回干净堆，
+`heap_check` 断言 `regions=1 blocks=3 free=3`（forward 仅页内合并的结果）。
+release 下 20 次 `help` + `ls` + `echo hi` 全部返回提示符，`CPL=3`，
+`pic0 irr=00`。GDB 确认修复后的起点是 `region->base=0x153000`，
+而 `page_of(b)=0x154000`。
+
+**教训**：
+- “某个地址/页边界必然对应某个结构体头”这种假设，一旦分配器支持跨页块，
+  就必须同步审视所有反向推导路径（反向合并、回退遍历、快照校验）。
+- 不变量要写下来并在 DEV 构建里主动断言（本次新增 `heap_check`：
+  链必须精确落在 `region_end`、空闲链表与 free 标志双向计数一致）。
+- 挂起现场“IF=0 + IRQ 挂起”只说明 CPU 没有回到 iret，**不能直接归因于
+  中断子系统**；必须先看 EIP 落在哪个循环。
+- `mm/kheap.h` 的旧注释仍宣称“blocks never span pages”，属于同一假设的
+  文档残留，待后续堆相关提交修正。

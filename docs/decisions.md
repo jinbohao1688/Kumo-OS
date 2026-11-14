@@ -610,3 +610,53 @@ DIAG 的诊断架构是：
 > 无限刷屏的输出（每 N 次调用、每 tick、每次轮询）应 gated 或移除。
 
 **执行**：这两处代码保持现状，不改动、不加 gate。
+
+---
+
+## Decision-014: 修复内核堆 backward 合并的“页首必为块头”假设（技术债偿还）
+
+**日期**：2026-11-14（阶段 19 键盘调试中暴露）
+
+**背景**：阶段 19 调试中，执行 `help` 后 shell 永久挂起、IRQ1 不再响应。
+现场 `EIP` 位于 `mm/kheap.c` 的 `coalesce_backward()` 循环，`EFLAGS.IF=0`，
+`pic0 irr=0x03 / imr=0xb8 / isr=0x00`（IRQ0/IRQ1 都在挂起、均未屏蔽）。
+根因不是键盘驱动，而是阶段 3 引入、阶段 8b 保留至今的堆合并缺陷。
+
+**根因**：`kheap_init()`（16 页）和 `heap_expand()`（4 页）把一次连续
+`pmm_alloc_contiguous_pages()` 的结果当作**一个多页块**插入空闲链表。
+`kmalloc` 切分后，块会跨页；但 `coalesce_backward()` 仍从
+`page_of(b)`（页首）起走 size 链。块跨页时页首落在某个块的**数据区**，
+读到的“size”是用户数据：读 0 就死循环；读成看似合法的值就可能把 `b`
+的跨度合并到一个非相邻块上，破坏 `Σ块size == 区域长度` 不变量。
+
+**决策**：
+1. 维护一个**堆区域表**（base/end），初始区和每次扩展各登记一项；
+2. `coalesce_backward()` 从 `region->base` 起走链，必须精确落在 `b`；
+3. 加入有界保护：size ≥ `MIN_BLOCK_SIZE`、8 字节对齐、不越出 `region_end`、
+   每步严格前进、不得越过 `b`；任一失败即放弃合并，由 `kfree` 走
+   `fl_insert(b)`，**绝不死循环**；
+4. `coalesce_forward()` 的**合并范围保持“仅本页内”不变**，只加合法性检查
+   （包括不越过 `region_end`）。跨页 forward 合并涉及分配行为变化，另开提交。
+
+**不变量**：区域内所有块 `size` 之和恒等于区域长度；链首为 `region.base`，
+链尾精确等于 `region.end`。打破它的路径：旧 backward 从页首起走、size 被
+写坏后的 forward 误合并、地址加法回绕、非 `kmalloc` 指针/double free。
+新保护使这些情况最多导致“放弃合并”，不会挂死。
+
+**失败行为**：区域表满时 `heap_expand()` 在 `pmm_alloc` **之前**返回 0，
+`kmalloc` 返回 `NULL`，调用方已有处理，不泄漏页。区域上限由
+`MAX_HEAP_REGIONS = ((MAX_HEAP_PAGES - HEAP_INIT_PAGES) / EXPAND_PAGES) + 1`
+推导（当前 1+60=61），不再使用与页容量无关的“64”。
+
+**验证**（DEV_BUILD 自测 + release 交互）：
+- 未修复 coalesce：`[heap_check] OK` 后，自测在 `kfree` 多页块内的块时
+  停住；串口最后一行 `kfree mid-page block (pre-fix hang expected)`，
+  `EIP` 在 `coalesce_backward` 循环，`IF=0`。
+- 修复后：自测返回；`[heap_check] OK regions=1 blocks=3 free=3`（自测后）；
+  20 次 `help` + `ls` + `echo hi` 后 `CPL=3`、`pic0 irr=00 / imr=b8 / isr=00`。
+- GDB：`b=0x154550, size=0x2AB0`（`SYSCALL_WRITECONSOLE`，len=233），
+  `page_of(b)=0x154000` 而 `region->base=0x153000`；函数返回 0，未挂死。
+
+**遗留**：`mm/kheap.h` 顶部注释仍写着“blocks never span pages / every heap
+page starts with a valid block header”，与事实不符；按本次“仅改 `mm/kheap.c`”
+的范围约束未改，应作为文档债在下一次堆相关提交中修正。
