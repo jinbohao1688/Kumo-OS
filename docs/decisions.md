@@ -688,3 +688,57 @@ page starts with a valid block header”，与事实不符；按本次“仅改 
 **Why**：保持驱动最小、可验证；当前 shell 只需要 ASCII 文本输入。
 
 **How to apply**：阶段 20 文本框若需要方向键/编辑键，需先扩展扩展码映射并补 key-up 事件；typematic/8042/LED 在真正需要时再实现并单独验证。
+
+---
+
+## Decision-016: 阶段 20 按键事件接口与文本框架构
+
+**日期**：2026-11-14  
+**状态**：已定稿（设计，尚未实现）  
+**详设**：`docs/phase20-design.md`
+
+**背景**：阶段 19 的键盘驱动只产出 ASCII，无法表达方向键、编辑键、修饰键和按键释放，也无法安全地同时服务 shell（READCHAR）与 GUI 文本框。阶段 20 需要在不破坏旧 shell 的前提下引入结构化输入。
+
+**决策**：
+
+1. **事件模型采用 USB HID Usage Page 0x07 键码**，事件结构固定为
+   `{uint16_t usage; uint8_t ascii; uint8_t mods; uint8_t flags; uint8_t pressed;}`
+   = 6 字节，并加 `_Static_assert(sizeof(key_event_t) == 6)`。ASCII 仍由内核按
+   `mods` 查表产生，事件同时携带 usage 与 ascii。
+2. **64 槽 SPSC 事件环**（容量 63，保留空/满区分）。IRQ1 只写 `key_head`，
+   idle 消费者只写 `key_tail`；先写数据再推进 head，先读数据再推进 tail，
+   使用 `volatile` + 编译器屏障；不依赖 `cli`。消费者必须在 idle loop
+   （非 IF=0）运行，每轮最多取 32 个事件。
+3. **单事件环 + READCHAR 路由**：IRQ 不再直接写旧 ASCII 环。idle 消费者
+   在有文本框焦点时把事件交给控件，否则把带 `KEY_FLAG_ASCII` 的 make 事件
+   写入旧 256 字节 ASCII 环，`keyboard_poll_char()` 签名与语义不变，
+   旧 shell 零改动。文本框获得焦点时清空旧 ASCII 环，防止陈旧输入泄漏。
+4. **键盘焦点由 WM 单一持有**（`textbox_t *g_kbd_focus`）。点击文本框设置，
+   点击非文本框清除；`wm_remove_window()` 必须调用 `wm_clear_focus_for(win)`，
+   保证“窗口不在 Z 序数组中时没有指向其控件的焦点”。焦点读写用短
+   `cli/sti` 临界区固定顺序。
+5. **文本框模型/渲染分离**：`textbox_t` 保存 `buf/len/cursor`，`textbox_draw`
+   负责绘制。第一版只做单行、固定 64 字节、插入/退格/删除/左右/Home/End，
+   不做选区、剪贴板、多行、滚屏、光标闪烁和 Enter 提交。
+6. **宿主机可测试性**：把状态机与映射表抽为纯函数
+   `drivers/keyboard_core.c`，驱动层只保留 I/O、事件环与 READCHAR 环。
+   宿主 fuzz 的恢复属性为：垃圾前缀后喂 2 个干净字节，断言
+   `kbd_core_state() == KBD_NORMAL` 且输出与按当前 `mods` 查表一致，
+   并与独立参考模型做逐字节差分。Shift 位只允许被真实
+   `0x2A/0x36/0xAA/0xB6` 改动（属性 2 保持）。
+7. **窗口关闭自检必须 gate**：聚焦文本框 → 关闭窗口 → 断言焦点为 NULL、
+   窗口已移除、后续输入回到 shell。该自检修改用户可见状态，按
+   Decision-009 用 `KUMO_DEV_BUILD` 包裹。
+
+**备选与拒绝理由**：
+- 每窗口一条键盘队列：单键盘场景下引入多队列同步与“谁收输入”歧义，拒绝。
+- 直接让 IRQ 分发/绘制：违反阶段 19 的中断路径约束（零输出、零阻塞），拒绝。
+- 事件直接进用户态：阶段 20 仍是内核态 GUI，迁移是长期方向；事件结构不含
+  内核指针，已为后续 syscall/消息队列预留。
+
+**后果与遗留**：
+- 旧 ASCII 环与事件环在过渡期并存，语义由 idle 路由统一；T3/T4 场景必须
+  覆盖“失焦后 shell 恢复”。
+- `sizeof(key_event_t)` 变化会破坏容量计算，静态断言强制同步。
+- typematic 软件重复、8042 初始化、LED 同步仍为技术债（Decision-015）。
+- 扩展键映射须先用 QEMU trace 实测 Set 1 字节再写断言。
