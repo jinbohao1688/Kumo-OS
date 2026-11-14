@@ -660,3 +660,31 @@ DIAG 的诊断架构是：
 **遗留**：`mm/kheap.h` 顶部注释仍写着“blocks never span pages / every heap
 page starts with a valid block header”，与事实不符；按本次“仅改 `mm/kheap.c`”
 的范围约束未改，应作为文档债在下一次堆相关提交中修正。
+
+---
+
+## Decision-015: 阶段 19 键盘补完的范围取舍与技术债
+
+**日期**：2026-11-14
+
+**背景**：阶段 19 验收发现 Caps Lock 缺失、0xE0 扩展码被下放到主表处理、缓冲区溢出静默丢弃。补完只覆盖输入正确性相关部分，以下能力明确不做，作为技术债记录。
+
+**本次完成**：
+1. 0xE0/0xE1 有界状态机；假 Shift（E0 2A/36/AA/B6）与 E0 1C（小键盘 Enter）不产字符、不改修饰键；小键盘 `/` 放行为 `'/'`；
+2. 左右 Shift 独立位图，释放其一不影响另一位；
+3. Caps Lock（仅字母 XOR，typematic 重复 make 不重复翻转）；
+4. 环形缓冲丢弃计数 + DEV 构建一次性串口报告（release 二进制不含报告字符串）。
+
+**不做的技术债**：
+1. **typematic 配置**：未通过 0xF3 设置延迟/速率，重复依赖 BIOS 默认（约 500ms/30Hz），无软件重复实现。
+2. **8042 控制器初始化**：未做自检、disable/enable、translation 确认，完全依赖 BIOS 默认（translation 开启）。
+3. **LED 同步**：未发送 0xED，Caps/Num/Scroll 指示灯不与软件状态同步。
+
+**已知限制**：
+- E0 前缀后的字节若丢失，下一次真实按键会被当作扩展码吞掉（不产字符、不改修饰键），随后状态回到 NORMAL；即该键丢失一次。
+- Caps Lock 的 break 丢失时，`MOD_CAPS_DOWN` 保持置位：下一次 make 被忽略、其 break 清除，再下一次 make 才恢复翻转（最多两下按键自愈）。
+- 小键盘映射（QEMU 实测）：`kp_0` → 0x52，主表为 0，未实现 NumLock 故不产字符；`kp_multiply` → 0x37，主表即 `'*'`；`kp_divide` → E0 35，扩展路径放行 `'/'`；`kp_enter` → E0 1C，按设计忽略。
+
+**Why**：保持驱动最小、可验证；当前 shell 只需要 ASCII 文本输入。
+
+**How to apply**：阶段 20 文本框若需要方向键/编辑键，需先扩展扩展码映射并补 key-up 事件；typematic/8042/LED 在真正需要时再实现并单独验证。
